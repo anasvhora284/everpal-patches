@@ -1,0 +1,4 @@
+upstream: Lunaris-AOSP/packages_apps_FaceUnlock
+base: 0a35109e0b84f9e8e1e60db070341a7acf7faa21
+result-tree: 031806701ae89eb1c37a6a0474f07996558c15ee
+from: anasvhora284/packages_apps_FaceUnlock anas/lunaris-16.2 59b51c268bf81ef9f659273817d589e3861aa0af

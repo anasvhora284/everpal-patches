@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Tue, 29 Dec 2026 07:00:02 +0000
+Subject: [PATCH 06/11] display: Make the screen off animation end with the
+ backlight
+
+On an LCD with the always on display the panel stays on, so the
+backlight has to follow the animation. It took about 1.1 s to fade while
+the animation takes 0.5 s, and after the launcher animation the panel
+was switched off and on again.
+
+Fade within 0.5 s when entering doze, jump when the launcher has already
+animated to black, and keep the panel on in that case.
+---
+ .../statusbar/phone/DozeParameters.java       |  4 +++-
+ .../UnlockedScreenOffAnimationController.kt   |  6 +++++
+ .../display/DisplayPowerController.java       | 23 ++++++++++++++++++-
+ 3 files changed, 31 insertions(+), 2 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeParameters.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeParameters.java
+index e5864fd6799927327ea13db7dda55d94c47288bc..d9afdf27f4ef636945c15fd417522749d1320701 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeParameters.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/DozeParameters.java
+@@ -374,7 +374,9 @@ public class DozeParameters implements
+         if (!getDisplayNeedsBlanking()) {
+             final boolean controlScreenOff =
+                     shouldUseScreenOffAnimationAod()
+-                            && (mKeyguardVisible || shouldControlUnlockedScreenOff());
++                            && (mKeyguardVisible || shouldControlUnlockedScreenOff()
++                                    || mUnlockedScreenOffAnimationController
++                                            .isScreenOffAnimatedByLauncher());
+             setControlScreenOffAnimation(controlScreenOff);
+         }
+     }
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/UnlockedScreenOffAnimationController.kt b/packages/SystemUI/src/com/android/systemui/statusbar/phone/UnlockedScreenOffAnimationController.kt
+index b96a6267a5353dc57a77c45c025aac817d7cdd54..c6debe0c998a5f6ff07997c99699c4bdf17ca3d7 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/UnlockedScreenOffAnimationController.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/UnlockedScreenOffAnimationController.kt
+@@ -459,6 +459,12 @@ constructor(
+         shouldHideNotificationsUntilDozed() ||
+             (shouldPlayUnlockedScreenOffAnimation() && isAnimationPlaying())
+ 
++    /**
++     * Whether the launcher already animated the screen to black for this sleep. The display has to
++     * stay on then, or it is turned off and on again right before the always-on display shows up.
++     */
++    fun isScreenOffAnimatedByLauncher(): Boolean = shouldHideNotificationsUntilDozed()
++
+     private fun shouldHideNotificationsUntilDozed(): Boolean =
+         hideNotificationsUntilDozed &&
+             (statusBarStateControllerImpl.isDozing ||
+diff --git a/services/core/java/com/android/server/display/DisplayPowerController.java b/services/core/java/com/android/server/display/DisplayPowerController.java
+index 9e22c0bf59867251f7678913cdbd222480c7f8df..3c4d48ca0dd17fe1487e9a4b66c609eb0509657d 100644
+--- a/services/core/java/com/android/server/display/DisplayPowerController.java
++++ b/services/core/java/com/android/server/display/DisplayPowerController.java
+@@ -149,6 +149,9 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+ 
+     private static final int COLOR_FADE_OFF_ANIMATION_DURATION_MILLIS = 400;
+ 
++    // Matches the lockscreen to always-on display animation in SystemUI.
++    private static final float ENTER_DOZE_RAMP_SECONDS = 0.5f;
++
+     private static final int MSG_UPDATE_POWER_STATE = 1;
+     private static final int MSG_SCREEN_ON_UNBLOCKED = 2;
+     private static final int MSG_SCREEN_OFF_UNBLOCKED = 3;
+@@ -1840,6 +1843,13 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+             final boolean isLeavingDoze = state == Display.STATE_ON
+                     && isDozeReason(mBrightnessReason.getReason())
+                     && !isDozeReason(mBrightnessReasonTemp.getReason());
++            // The same goes for falling asleep: the ramp has to end together with the animation. If
++            // the launcher already animated the screen to black, there is nothing left to fade.
++            final boolean isEnteringDoze = state == Display.STATE_ON
++                    && !isDozeReason(mBrightnessReason.getReason())
++                    && isDozeReason(mBrightnessReasonTemp.getReason());
++            final boolean isEnteringDozeFromBlack =
++                    isEnteringDoze && mPowerRequest.skipScreenOffTransition;
+             // If the color fade is totally covering the screen then we can change the backlight
+             // level without it being a noticeable jump since any actual content isn't yet visible.
+             final boolean isDisplayContentVisible =
+@@ -1894,7 +1904,7 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+                     && (animateValue != currentBrightness
+                     || sdrAnimateValue != currentSdrBrightness)) {
+                 boolean skipAnimation = initialRampSkip || hasBrightnessBuckets || isLeavingDoze
+-                        || !isDisplayContentVisible || brightnessIsTemporary;
++                        || isEnteringDozeFromBlack || !isDisplayContentVisible || brightnessIsTemporary;
+                 final boolean isHdrOnlyChange = BrightnessSynchronizer.floatEquals(
+                         sdrAnimateValue, currentSdrBrightness);
+                 if (mFlags.isFastHdrTransitionsEnabled() && !skipAnimation && isHdrOnlyChange) {
+@@ -1909,6 +1919,17 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+                 if (skipAnimation) {
+                     animateScreenBrightness(animateValue, sdrAnimateValue,
+                             SCREEN_ANIMATION_RATE_MINIMUM);
++                } else if (isEnteringDoze && animateValue < currentBrightness) {
++                    // The ramp animator works in the perceptual (HLG) space.
++                    final float distance =
++                            com.android.internal.display.BrightnessUtils.convertLinearToGamma(
++                                    currentBrightness)
++                            - com.android.internal.display.BrightnessUtils.convertLinearToGamma(
++                                    animateValue);
++                    rampSpeed = Math.max(distance / ENTER_DOZE_RAMP_SECONDS,
++                            mBrightnessRampRateFastDecrease);
++                    animateScreenBrightness(animateValue, sdrAnimateValue,
++                            rampSpeed, /* ignoreAnimationLimits = */true);
+                 } else if (customAnimationRate > 0) {
+                     animateScreenBrightness(animateValue, sdrAnimateValue,
+                             customAnimationRate, /* ignoreAnimationLimits = */true);
+-- 
+2.43.0
+

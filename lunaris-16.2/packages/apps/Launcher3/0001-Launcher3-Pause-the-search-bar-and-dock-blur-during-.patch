@@ -1,0 +1,149 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Mon, 28 Dec 2026 11:31:51 +0000
+Subject: [PATCH 1/5] Launcher3: Pause the search bar and dock blur during app
+ transitions
+
+---
+ .../quickstep/LauncherBackAnimationController.java        | 4 +++-
+ .../com/android/quickstep/util/BaseDepthController.java   | 5 +++++
+ src/com/android/launcher3/Hotseat.java                    | 1 +
+ src/com/android/launcher3/qsb/CompactSearchBar.java       | 8 +++++++-
+ src/com/android/launcher3/qsb/QsbGoogleOuterLayout.java   | 8 +++++++-
+ src/com/android/launcher3/qsb/QsbLayout.java              | 8 +++++++-
+ 6 files changed, 30 insertions(+), 4 deletions(-)
+
+diff --git a/quickstep/src/com/android/quickstep/LauncherBackAnimationController.java b/quickstep/src/com/android/quickstep/LauncherBackAnimationController.java
+index 350b6ecabcf960f2c45c1ccd80b4a15bf43fe772..1a1e579d2f5db25a02995a630a9d047aca0ec554 100644
+--- a/quickstep/src/com/android/quickstep/LauncherBackAnimationController.java
++++ b/quickstep/src/com/android/quickstep/LauncherBackAnimationController.java
+@@ -61,6 +61,7 @@ import com.android.internal.view.AppearanceRegion;
+ import com.android.launcher3.AbstractFloatingView;
+ import com.android.launcher3.BubbleTextView;
+ import com.android.launcher3.Flags;
++import com.android.launcher3.LauncherPrefs;
+ import com.android.launcher3.LauncherState;
+ import com.android.launcher3.QuickstepTransitionManager;
+ import com.android.launcher3.R;
+@@ -482,7 +483,8 @@ public class LauncherBackAnimationController {
+ 
+     private void setBlur(int blurRadius) {
+         if (Settings.Global.getInt(mLauncher.getContentResolver(),
+-                Settings.Global.DISABLE_WINDOW_BLURS, 0) == 1) {
++                Settings.Global.DISABLE_WINDOW_BLURS, 0) == 1
++                || !LauncherPrefs.APP_LAUNCH_BLUR_ENABLED.get(mLauncher)) {
+             mTransaction.setBackgroundBlurRadius(mScrimLayer, 0);
+         } else {
+             mTransaction.setBackgroundBlurRadius(mScrimLayer, blurRadius);
+diff --git a/quickstep/src/com/android/quickstep/util/BaseDepthController.java b/quickstep/src/com/android/quickstep/util/BaseDepthController.java
+index 8955d4cafc9e9f212e5ddf17a4db7d2fba5092a2..214046b2b288d4d40ee9b9bf19eb5a9e2cfe36e3 100644
+--- a/quickstep/src/com/android/quickstep/util/BaseDepthController.java
++++ b/quickstep/src/com/android/quickstep/util/BaseDepthController.java
+@@ -222,6 +222,11 @@ public class BaseDepthController {
+         applyDepthBlur(null, /* applyImmediately */ false, /* skipSimilarBlur */ true, mDepth);
+         if (mLauncher != null && mLauncher.getHotseat() != null) {
+             mLauncher.getHotseat().postInvalidate();
++            // The search bar draws its own live blur and has its own display list.
++            View qsb = mLauncher.getHotseat().getQsb();
++            if (qsb != null) {
++                qsb.postInvalidate();
++            }
+         }
+     }
+ 
+diff --git a/src/com/android/launcher3/Hotseat.java b/src/com/android/launcher3/Hotseat.java
+index fea35b1c26484d50809776dabcbd8b31f88b23e5..4235a542b17ceb07ab5d90093916ad75f71ac03c 100644
+--- a/src/com/android/launcher3/Hotseat.java
++++ b/src/com/android/launcher3/Hotseat.java
+@@ -846,6 +846,7 @@ public class Hotseat extends CellLayout implements Insettable {
+ 
+     public boolean hasLiveBlurBackground() {
+         return mShowHotseatBg && mHotseatBlur && mCrossWindowBlurEnabled
++                && !mActivity.isCrossWindowBlurPaused()
+                 && (mBackdropBlur.resolveBlurRadiusPx(mBlurDepth) > 0
+                         || mBackdropBlur.isTintOverrideEnabled()
+                         || mBackdropBlur.isLiquidGlassActive());
+diff --git a/src/com/android/launcher3/qsb/CompactSearchBar.java b/src/com/android/launcher3/qsb/CompactSearchBar.java
+index 8f6f5afb6e19d22e5cd7f766eb58137163377ce0..556dd0a9c1876ed60be730a18741df33c4d73671 100644
+--- a/src/com/android/launcher3/qsb/CompactSearchBar.java
++++ b/src/com/android/launcher3/qsb/CompactSearchBar.java
+@@ -39,6 +39,7 @@ import com.android.launcher3.graphics.ThemeManager;
+ import com.android.launcher3.model.data.ItemInfo;
+ import com.android.launcher3.util.MultiTranslateDelegate;
+ import com.android.launcher3.util.Themes;
++import com.android.launcher3.views.ActivityContext;
+ import com.android.launcher3.views.FloatingIconViewCompanion;
+ 
+ import java.util.function.Consumer;
+@@ -279,8 +280,13 @@ public class CompactSearchBar extends FrameLayout
+                 && isHardwareAccelerated();
+     }
+ 
++    private boolean isBlurPaused() {
++        ActivityContext activity = ActivityContext.lookupContextNoThrow(getContext());
++        return activity != null && activity.isCrossWindowBlurPaused();
++    }
++
+     private boolean canDrawBlur() {
+-        return isBlurAvailable() && isAttachedToWindow() && mInner != null && mInner.isShown()
++        return !isBlurPaused() && isBlurAvailable() && isAttachedToWindow() && mInner != null && mInner.isShown()
+                 && mInner.getWidth() > 0 && mInner.getHeight() > 0
+                 && getWindowVisibility() == VISIBLE;
+     }
+diff --git a/src/com/android/launcher3/qsb/QsbGoogleOuterLayout.java b/src/com/android/launcher3/qsb/QsbGoogleOuterLayout.java
+index 3bd8e9d2c4fee4241e811690f79285d10b82bf68..7cf3b71faa8382bd7f5216c62c9ec5092525cdf7 100644
+--- a/src/com/android/launcher3/qsb/QsbGoogleOuterLayout.java
++++ b/src/com/android/launcher3/qsb/QsbGoogleOuterLayout.java
+@@ -22,6 +22,7 @@ import com.android.launcher3.LauncherPrefs;
+ import com.android.launcher3.Reorderable;
+ import com.android.launcher3.graphics.ThemeManager;
+ import com.android.launcher3.util.MultiTranslateDelegate;
++import com.android.launcher3.views.ActivityContext;
+ import com.android.launcher3.views.FloatingIconViewCompanion;
+ 
+ import java.util.function.Consumer;
+@@ -156,8 +157,13 @@ public class QsbGoogleOuterLayout extends FrameLayout
+                 && isHardwareAccelerated();
+     }
+ 
++    private boolean isBlurPaused() {
++        ActivityContext activity = ActivityContext.lookupContextNoThrow(getContext());
++        return activity != null && activity.isCrossWindowBlurPaused();
++    }
++
+     private boolean canDrawBlur() {
+-        return isBlurAvailable() && isAttachedToWindow() && isShown()
++        return !isBlurPaused() && isBlurAvailable() && isAttachedToWindow() && isShown()
+                 && getWidth() > 0 && getHeight() > 0
+                 && getWindowVisibility() == VISIBLE;
+     }
+diff --git a/src/com/android/launcher3/qsb/QsbLayout.java b/src/com/android/launcher3/qsb/QsbLayout.java
+index 25bd93648ae2fb93171a0e6a55d7d3dad0188a4b..16a61ecfb2d82e1e863498ca20bd1c7d72c957aa 100644
+--- a/src/com/android/launcher3/qsb/QsbLayout.java
++++ b/src/com/android/launcher3/qsb/QsbLayout.java
+@@ -39,6 +39,7 @@ import com.android.launcher3.graphics.ThemeManager;
+ import com.android.launcher3.model.data.ItemInfo;
+ import com.android.launcher3.util.MultiTranslateDelegate;
+ import com.android.launcher3.util.Themes;
++import com.android.launcher3.views.ActivityContext;
+ import com.android.launcher3.views.FloatingIconViewCompanion;
+ 
+ import java.util.function.Consumer;
+@@ -307,8 +308,13 @@ public class QsbLayout extends FrameLayout
+                 && isHardwareAccelerated();
+     }
+ 
++    private boolean isBlurPaused() {
++        ActivityContext activity = ActivityContext.lookupContextNoThrow(getContext());
++        return activity != null && activity.isCrossWindowBlurPaused();
++    }
++
+     private boolean canDrawBlur() {
+-        return isBlurAvailable() && isAttachedToWindow() && inner != null && inner.isShown()
++        return !isBlurPaused() && isBlurAvailable() && isAttachedToWindow() && inner != null && inner.isShown()
+                 && inner.getWidth() > 0 && inner.getHeight() > 0
+                 && getWindowVisibility() == VISIBLE;
+     }
+-- 
+2.43.0
+

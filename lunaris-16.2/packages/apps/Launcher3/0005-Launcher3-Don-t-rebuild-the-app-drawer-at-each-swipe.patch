@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Tue, 29 Dec 2026 11:04:42 +0000
+Subject: [PATCH 5/5] Launcher3: Don't rebuild the app drawer at each swipe up
+ from an app
+
+The drawer is reset when the gesture starts, which clears the search. That
+forced a new list and a full rebind of the drawer during the first frames of
+the animation, even when no search was open.
+---
+ .../launcher3/allapps/ActivityAllAppsContainerView.java   | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/com/android/launcher3/allapps/ActivityAllAppsContainerView.java b/src/com/android/launcher3/allapps/ActivityAllAppsContainerView.java
+index e797260596a44dbaf603cd20a5111a94336eb4d6..a7b9100880e085021ca68ea8d791fff67728317f 100644
+--- a/src/com/android/launcher3/allapps/ActivityAllAppsContainerView.java
++++ b/src/com/android/launcher3/allapps/ActivityAllAppsContainerView.java
+@@ -422,12 +422,18 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
+     /** Invoke when the current search session is finished. */
+     public void onClearSearchResult() {
+         getMainAdapterProvider().clearHighlightedItem();
++        // The search is also cleared at the start of each swipe up from an app. Don't build the
++        // whole drawer again during that animation if there was no search to leave.
++        boolean wasSearching = mUniversalSearchActive || isSearching()
++                || mSearchTransitionController.isRunning();
+         if (mUniversalSearchActive) {
+             mUniversalSearchActive = false;
+             mSearchUiManager.onUniversalSearchStateChanged(false);
+         }
+         animateToSearchState(false);
+-        rebindAdapters(true);
++        if (wasSearching) {
++            rebindAdapters(true);
++        }
+     }
+ 
+     /**
+-- 
+2.43.0
+

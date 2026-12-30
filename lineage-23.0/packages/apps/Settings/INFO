@@ -1,0 +1,4 @@
+upstream: LineageOS/android_packages_apps_Settings
+base: ff1e876d2e558bc72cb51fb9d8206115f8ef75f9
+result-tree: 1a5e2597a8a09d148c10c4fba79081d2ad90c6cc
+from: anasvhora284/android_packages_apps_Settings anas/lineage-23.0 51211be7d9427a608bb214a97519fccce8e5a118

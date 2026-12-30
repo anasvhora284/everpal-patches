@@ -1,0 +1,192 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Tue, 29 Dec 2026 10:39:13 +0000
+Subject: [PATCH] RenderEngine: Convert video buffers only when the GPU draws
+ them
+
+The MediaTek driver converts a YUV buffer every time it is bound to a
+texture. SurfaceFlinger bound each decoder buffer when it was registered,
+even if only the display hardware showed it, and again for the first
+draw. Import such buffers at their first draw and skip the second import
+when the content was already there.
+---
+ libs/renderengine/skia/AutoBackendTexture.h   |  3 ++
+ libs/renderengine/skia/SkiaRenderEngine.cpp   | 50 +++++++++++++++++--
+ libs/renderengine/skia/SkiaRenderEngine.h     |  3 +-
+ .../skia/compat/GaneshBackendTexture.cpp      |  3 +-
+ .../skia/compat/GaneshBackendTexture.h        |  3 ++
+ .../skia/compat/SkiaBackendTexture.h          |  4 ++
+ 6 files changed, 60 insertions(+), 6 deletions(-)
+
+diff --git a/libs/renderengine/skia/AutoBackendTexture.h b/libs/renderengine/skia/AutoBackendTexture.h
+index a570ad01a294d0ee150a9ddcfda7cece652db039..f7c6754d8799c6881686e8ace5c17f54a791678d 100644
+--- a/libs/renderengine/skia/AutoBackendTexture.h
++++ b/libs/renderengine/skia/AutoBackendTexture.h
+@@ -103,6 +103,9 @@ public:
+             return mTexture->getOrCreateSurface(dataspace);
+         }
+ 
++        // See SkiaBackendTexture::markContentCurrent().
++        void markContentCurrent() { mTexture->mBackendTexture->markContentCurrent(); }
++
+         SkColorType colorType() const { return mTexture->mBackendTexture->internalColorType(); }
+ 
+         DISALLOW_COPY_AND_ASSIGN(LocalRef);
+diff --git a/libs/renderengine/skia/SkiaRenderEngine.cpp b/libs/renderengine/skia/SkiaRenderEngine.cpp
+index 5b6edb4e30e41299089e10b23cafaffba8286d38..0228f509316ec7ef339b7ec5abeef8e54a310fed 100644
+--- a/libs/renderengine/skia/SkiaRenderEngine.cpp
++++ b/libs/renderengine/skia/SkiaRenderEngine.cpp
+@@ -414,6 +414,26 @@ void SkiaRenderEngine::ensureContextsCreated() {
+     std::tie(mContext, mProtectedContext) = createContexts();
+ }
+ 
++// The GPU cannot sample the YUV buffers of the MediaTek decoders. The driver converts the whole
++// buffer to another format each time it is bound to a texture, and it waits for the result. That
++// takes 10 to 20 ms for a 1440p frame.
++static bool isConvertedOnImport(const sp<GraphicBuffer>& buffer) {
++    switch (buffer->getPixelFormat()) {
++        case PIXEL_FORMAT_RGBA_8888:
++        case PIXEL_FORMAT_RGBX_8888:
++        case PIXEL_FORMAT_RGB_888:
++        case PIXEL_FORMAT_RGB_565:
++        case PIXEL_FORMAT_BGRA_8888:
++        case PIXEL_FORMAT_RGBA_FP16:
++        case PIXEL_FORMAT_RGBA_1010102:
++        case PIXEL_FORMAT_R_8:
++        case PIXEL_FORMAT_RGBA_10101010:
++            return false;
++        default:
++            return true;
++    }
++}
++
+ void SkiaRenderEngine::mapExternalTextureBuffer(const sp<GraphicBuffer>& buffer,
+                                                   bool isRenderable) {
+     // Only run this if RE is running on its own thread. This
+@@ -444,6 +464,12 @@ void SkiaRenderEngine::mapExternalTextureBuffer(const sp<GraphicBuffer>& buffer,
+     std::lock_guard<std::mutex> lock(mRenderingMutex);
+     mGraphicBufferExternalRefs[buffer->getId()]++;
+ 
++    // Video is mostly shown by the hardware composer. Import these buffers when the GPU has to draw
++    // them, see getOrCreateBackendTexture().
++    if (!isRenderable && isConvertedOnImport(buffer)) {
++        return;
++    }
++
+     if (const auto& iter = cache.find(buffer->getId()); iter == cache.end()) {
+         if (FlagManager::getInstance().renderable_buffer_usage()) {
+             isRenderable = buffer->getUsage() & GRALLOC_USAGE_HW_RENDER;
+@@ -496,7 +522,7 @@ void SkiaRenderEngine::unmapExternalTextureBuffer(sp<GraphicBuffer>&& buffer) {
+ }
+ 
+ std::shared_ptr<AutoBackendTexture::LocalRef> SkiaRenderEngine::getOrCreateBackendTexture(
+-        const sp<GraphicBuffer>& buffer, bool isOutputBuffer) {
++        const sp<GraphicBuffer>& buffer, bool isOutputBuffer, bool contentReady) {
+     // Do not lookup the buffer in the cache for protected contexts
+     if (!isProtected()) {
+         if (const auto& it = mTextureCache.find(buffer->getId()); it != mTextureCache.end()) {
+@@ -505,8 +531,21 @@ std::shared_ptr<AutoBackendTexture::LocalRef> SkiaRenderEngine::getOrCreateBacke
+     }
+     std::unique_ptr<SkiaBackendTexture> backendTexture =
+             getActiveContext()->makeBackendTexture(buffer->toAHardwareBuffer(), isOutputBuffer);
+-    return std::make_shared<AutoBackendTexture::LocalRef>(std::move(backendTexture),
+-                                                          mTextureCleanupMgr);
++    auto textureRef = std::make_shared<AutoBackendTexture::LocalRef>(std::move(backendTexture),
++                                                                     mTextureCleanupMgr);
++    if (!isOutputBuffer && isConvertedOnImport(buffer)) {
++        if (contentReady) {
++            textureRef->markContentCurrent();
++        }
++        // mapExternalTextureBuffer() left this buffer out of the cache. unmapExternalTextureBuffer()
++        // removes it again.
++        const auto refs = mGraphicBufferExternalRefs.find(buffer->getId());
++        if (!isProtected() && !(buffer->getUsage() & GRALLOC_USAGE_PROTECTED) &&
++            refs != mGraphicBufferExternalRefs.end() && refs->second > 0) {
++            mTextureCache.insert({buffer->getId(), textureRef});
++        }
++    }
++    return textureRef;
+ }
+ 
+ bool SkiaRenderEngine::canSkipPostRenderCleanup() const {
+@@ -1058,7 +1097,10 @@ void SkiaRenderEngine::drawLayersInternal(
+             SFTRACE_NAME("DrawImage");
+             validateInputBufferUsage(layer.source.buffer.buffer->getBuffer());
+             const auto& item = layer.source.buffer;
+-            auto imageTextureRef = getOrCreateBackendTexture(item.buffer->getBuffer(), false);
++            const bool contentReady = item.fence == nullptr || !item.fence->isValid() ||
++                    item.fence->getStatus() == Fence::Status::Signaled;
++            auto imageTextureRef =
++                    getOrCreateBackendTexture(item.buffer->getBuffer(), false, contentReady);
+ 
+             // if the layer's buffer has a fence, then we must respect the fence prior to using
+             // the buffer.
+diff --git a/libs/renderengine/skia/SkiaRenderEngine.h b/libs/renderengine/skia/SkiaRenderEngine.h
+index 92b7af985c52f8f88e63c8daa85456314b3fb35a..514834d8c8a146ed0dba0df32cc259f3c27e4a20 100644
+--- a/libs/renderengine/skia/SkiaRenderEngine.h
++++ b/libs/renderengine/skia/SkiaRenderEngine.h
+@@ -134,7 +134,8 @@ private:
+     bool canSkipPostRenderCleanup() const override final;
+ 
+     std::shared_ptr<AutoBackendTexture::LocalRef> getOrCreateBackendTexture(
+-            const sp<GraphicBuffer>& buffer, bool isOutputBuffer) REQUIRES(mRenderingMutex);
++            const sp<GraphicBuffer>& buffer, bool isOutputBuffer,
++            bool contentReady = false) REQUIRES(mRenderingMutex);
+     void initCanvas(SkCanvas* canvas, const DisplaySettings& display);
+     void drawShadow(SkCanvas* canvas, const SkRRect& casterRRect,
+                     const ShadowSettings& shadowSettings);
+diff --git a/libs/renderengine/skia/compat/GaneshBackendTexture.cpp b/libs/renderengine/skia/compat/GaneshBackendTexture.cpp
+index 88282e7f5a75ff68db1b885f592dc59394726b17..bf6a17899ff5d7a295b9abf9c721c2f065720dd1 100644
+--- a/libs/renderengine/skia/compat/GaneshBackendTexture.cpp
++++ b/libs/renderengine/skia/compat/GaneshBackendTexture.cpp
+@@ -87,9 +87,10 @@ GaneshBackendTexture::~GaneshBackendTexture() {
+ sk_sp<SkImage> GaneshBackendTexture::makeImage(SkAlphaType alphaType, ui::Dataspace dataspace,
+                                                TextureReleaseProc releaseImageProc,
+                                                ReleaseContext releaseContext) {
+-    if (mBackendTexture.isValid()) {
++    if (mBackendTexture.isValid() && !mContentCurrent) {
+         mUpdateProc(mImageCtx, mGrContext.get());
+     }
++    mContentCurrent = false;
+ 
+     const SkColorType colorType = colorTypeForImage(alphaType);
+     sk_sp<SkImage> image =
+diff --git a/libs/renderengine/skia/compat/GaneshBackendTexture.h b/libs/renderengine/skia/compat/GaneshBackendTexture.h
+index 4337df18d42fe79984f7a6dc2e99087f2bd9942d..59077a5d82f7bd48e5ad455257e888c66b395157 100644
+--- a/libs/renderengine/skia/compat/GaneshBackendTexture.h
++++ b/libs/renderengine/skia/compat/GaneshBackendTexture.h
+@@ -42,6 +42,8 @@ public:
+     sk_sp<SkSurface> makeSurface(ui::Dataspace dataspace, TextureReleaseProc releaseSurfaceProc,
+                                  ReleaseContext releaseContext) override;
+ 
++    void markContentCurrent() override { mContentCurrent = true; }
++
+ private:
+     DISALLOW_COPY_AND_ASSIGN(GaneshBackendTexture);
+ 
+@@ -52,6 +54,7 @@ private:
+     GrAHardwareBufferUtils::DeleteImageProc mDeleteProc;
+     GrAHardwareBufferUtils::UpdateImageProc mUpdateProc;
+     GrAHardwareBufferUtils::TexImageCtx mImageCtx;
++    bool mContentCurrent = false;
+ };
+ 
+ } // namespace android::renderengine::skia
+diff --git a/libs/renderengine/skia/compat/SkiaBackendTexture.h b/libs/renderengine/skia/compat/SkiaBackendTexture.h
+index fa12624ff72ef882a88d8dfabf45d11a785e941f..6dda2e2d8648286236fcd384e4a8b7fc58b0b3b8 100644
+--- a/libs/renderengine/skia/compat/SkiaBackendTexture.h
++++ b/libs/renderengine/skia/compat/SkiaBackendTexture.h
+@@ -60,6 +60,10 @@ public:
+                                          TextureReleaseProc releaseSurfaceProc,
+                                          ReleaseContext releaseContext) = 0;
+ 
++    // Tells the texture that it was created from the buffer content that is about to be drawn, so
++    // the next makeImage() does not have to import the buffer a second time.
++    virtual void markContentCurrent() {}
++
+     bool isOutputBuffer() const { return mIsOutputBuffer; }
+ 
+     SkColorType internalColorType() const { return mColorType; }
+-- 
+2.43.0
+

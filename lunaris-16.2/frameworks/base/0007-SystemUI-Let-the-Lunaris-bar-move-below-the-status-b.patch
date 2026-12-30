@@ -1,0 +1,359 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Tue, 29 Dec 2026 07:00:02 +0000
+Subject: [PATCH 07/11] SystemUI: Let the Lunaris bar move below the status bar
+
+The window ended at the status bar, so a bar with a vertical offset was
+cut off and got no touches. Make the window taller by the offset, keep
+the insets, and send touches on the bar to it.
+---
+ .../SystemUI/res/layout/super_status_bar.xml  |  1 +
+ .../StatusBarDynamicIslandContainer.kt        | 22 +++++
+ .../statusbar/phone/PhoneStatusBarView.java   | 85 +++++++++++++++++++
+ .../shared/ui/composable/StatusBarRoot.kt     |  3 +
+ .../window/StatusBarWindowController.kt       |  6 ++
+ .../window/StatusBarWindowControllerImpl.java | 15 +++-
+ .../statusbar/window/StatusBarWindowView.java | 48 +++++++++++
+ 7 files changed, 178 insertions(+), 2 deletions(-)
+
+diff --git a/packages/SystemUI/res/layout/super_status_bar.xml b/packages/SystemUI/res/layout/super_status_bar.xml
+index 6f5d7beb80083c5618f6594f4686a5f7a4c8b75b..0422a236a470f2178ace69d3ecdf6ca1af1b5712 100644
+--- a/packages/SystemUI/res/layout/super_status_bar.xml
++++ b/packages/SystemUI/res/layout/super_status_bar.xml
+@@ -34,5 +34,6 @@
+         android:id="@+id/status_bar_container"
+         android:layout_width="match_parent"
+         android:layout_height="wrap_content"
++        android:clipChildren="false"
+         android:background="@drawable/system_bar_background" />
+ </com.android.systemui.statusbar.window.StatusBarWindowView>
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandContainer.kt b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandContainer.kt
+index 1906b046e96742ab6a1d21150c682e0176d9e7d9..f6975f6a5b4cb695b41eb26b8a7e222f47828509 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandContainer.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandContainer.kt
+@@ -134,8 +134,12 @@ fun StatusBarDynamicIslandContainer(
+     onIslandSwipeBoundsChanged: ((Rect?, Boolean) -> Unit)? = null,
+     eventTransitionChip: PopupChipModel.Shown? = null,
+     isStatusBarVisible: Boolean = true,
++    onIslandExtraHeightChanged: ((Int) -> Unit)? = null,
+ ) {
+     LunarisBarTheme {
++        if (onIslandExtraHeightChanged != null) {
++            LunarisBarExtraHeightEffect(chips.isNotEmpty(), onIslandExtraHeightChanged)
++        }
+         val originalPopup = remember { LunarisBarOriginalPopupState() }
+         val morph = remember { LunarisBarMorphState() }
+         SideEffect { morph.statusBarVisible = isStatusBarVisible }
+@@ -169,6 +173,24 @@ fun StatusBarDynamicIslandContainer(
+     }
+ }
+ 
++/** Reports the room the pill needs below the status bar when it is moved down. */
++@Composable
++private fun LunarisBarExtraHeightEffect(hasChips: Boolean, onChanged: (Int) -> Unit) {
++    val settings = LocalLunarisBarState.current.settings
++    val currentOnChanged by rememberUpdatedState(onChanged)
++    val offset = settings.offsetY
++    val extraHeight =
++        if (offset > 0 && (hasChips || settings.isAlwaysVisible))
++            with(LocalDensity.current) { (offset + settings.shadowElevation).dp.roundToPx() }
++        else 0
++    LaunchedEffect(extraHeight) {
++        // Let the pill finish its exit animation before the window shrinks.
++        if (extraHeight == 0) delay(STACKED_PILL_REVEAL_MILLIS)
++        currentOnChanged(extraHeight)
++    }
++    DisposableEffect(Unit) { onDispose { currentOnChanged(0) } }
++}
++
+ @Composable
+ private fun LunarisBarContainer(
+     popupAnchor: MutableState<PopupChipModel.Shown?>,
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
+index 52e56371d3760dadcdb1df4bc8cf32159a7e6c1c..74635635123ab51dda08b264c5f347eed1033710 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
+@@ -16,6 +16,7 @@
+ 
+ package com.android.systemui.statusbar.phone;
+ 
++import android.view.ViewConfiguration;
+ import android.annotation.Nullable;
+ import android.content.Context;
+ import android.content.res.Configuration;
+@@ -59,6 +60,7 @@ import com.android.systemui.statusbar.CommandQueue.Callbacks;
+ import com.android.systemui.statusbar.core.StatusBarConnectedDisplays;
+ import com.android.systemui.statusbar.phone.userswitcher.StatusBarUserSwitcherContainer;
+ import com.android.systemui.statusbar.policy.Offset;
++import com.android.systemui.statusbar.window.StatusBarWindowController;
+ import com.android.systemui.statusbar.window.StatusBarWindowControllerStore;
+ import com.android.systemui.user.ui.binder.StatusBarUserChipViewBinder;
+ import com.android.systemui.user.ui.viewmodel.StatusBarUserChipViewModel;
+@@ -101,6 +103,9 @@ public class PhoneStatusBarView extends FrameLayout implements Callbacks {
+     private float mIslandDownY;
+     private boolean mIslandGesture;
+     private boolean mIslandHandlesSwipeDown;
++    @Nullable private ViewGroup mIslandHost;
++    @Nullable private MotionEvent mIslandDownEvent;
++    private boolean mIslandTouchToShade;
+ 
+     private int mStatusBarPaddingStart = 0;
+     private int mStatusBarPaddingTop = 0;
+@@ -425,6 +430,86 @@ public class PhoneStatusBarView extends FrameLayout implements Callbacks {
+     public void setIslandSwipeBounds(@Nullable RectF bounds, boolean handlesSwipeDown) {
+         mIslandSwipeBounds = bounds;
+         mIslandHandlesSwipeDown = handlesSwipeDown;
++        // Lets the window update its touchable region.
++        requestLayout();
++    }
++
++    /** Sets the compose view that draws the island. */
++    public void setIslandHost(@Nullable ViewGroup host) {
++        mIslandHost = host;
++    }
++
++    /** Sets how far the island reaches below the status bar. */
++    public void setIslandExtraHeight(int extraHeight) {
++        if (mStatusBarWindowControllerStore == null) return;
++        final StatusBarWindowController controller =
++                mStatusBarWindowControllerStore.forDisplay(mContext.getDisplayId());
++        if (controller != null) controller.setExtraHeight(extraHeight);
++    }
++
++    /** Returns the bounds of the island, or null if it can't be touched. */
++    @Nullable
++    public Rect getIslandBounds() {
++        if (mIslandSwipeBounds == null) return null;
++        final Rect bounds = new Rect();
++        mIslandSwipeBounds.roundOut(bounds);
++        return bounds;
++    }
++
++    /** Whether this touch starts on the island. */
++    public boolean isIslandTouch(MotionEvent event) {
++        return mIslandHost != null && mIslandHost.getChildCount() > 0
++                && mIslandSwipeBounds != null
++                && mIslandSwipeBounds.contains(event.getRawX(), event.getRawY())
++                && (mIsStatusBarInteractiveSupplier == null
++                        || mIsStatusBarInteractiveSupplier.getAsBoolean());
++    }
++
++    /**
++     * Sends a touch straight to the island, as it can be outside of the bounds of its parents. A
++     * swipe down that the island does not use still pulls down the shade.
++     */
++    public boolean dispatchIslandTouch(MotionEvent event) {
++        final int action = event.getActionMasked();
++        if (action == MotionEvent.ACTION_DOWN) {
++            clearIslandTouch();
++            mIslandDownEvent = MotionEvent.obtain(event);
++        } else if (action == MotionEvent.ACTION_MOVE && !mIslandTouchToShade
++                && !mIslandHandlesSwipeDown && mIslandDownEvent != null) {
++            final float dx = event.getRawX() - mIslandDownEvent.getRawX();
++            final float dy = event.getRawY() - mIslandDownEvent.getRawY();
++            if (dy > ViewConfiguration.get(mContext).getScaledTouchSlop() && dy > Math.abs(dx)) {
++                final MotionEvent cancel = MotionEvent.obtain(event);
++                cancel.setAction(MotionEvent.ACTION_CANCEL);
++                sendToIsland(cancel);
++                cancel.recycle();
++                mIslandTouchToShade = true;
++                onTouchEvent(mIslandDownEvent);
++            }
++        }
++        final boolean handled = mIslandTouchToShade ? onTouchEvent(event) : sendToIsland(event);
++        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
++            clearIslandTouch();
++        }
++        return handled;
++    }
++
++    private boolean sendToIsland(MotionEvent event) {
++        final View island = mIslandHost == null ? null : mIslandHost.getChildAt(0);
++        if (island == null) return false;
++        final int[] location = new int[2];
++        island.getLocationInWindow(location);
++        final MotionEvent copy = MotionEvent.obtain(event);
++        copy.offsetLocation(-location[0], -location[1]);
++        final boolean handled = island.dispatchTouchEvent(copy);
++        copy.recycle();
++        return handled;
++    }
++
++    private void clearIslandTouch() {
++        if (mIslandDownEvent != null) mIslandDownEvent.recycle();
++        mIslandDownEvent = null;
++        mIslandTouchToShade = false;
+     }
+ 
+     @Override
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
+index 926fc608a66679fed50609e57c42939efe5d6232..c07ab0a7fd40dd87d5bb417fef8ef9c2848631b6 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
+@@ -371,10 +371,13 @@ fun StatusBarRoot(
+                                     visibility = if (active) View.VISIBLE else View.GONE
+                                 },
+                                 onIslandMotionChanged = iconFader::setMotionSettings,
++                                onIslandExtraHeightChanged =
++                                    phoneStatusBarView::setIslandExtraHeight,
+                             )
+                         }
+                     }
+                 centeredArea.addView(composeView)
++                phoneStatusBarView.setIslandHost(composeView)
+ 
+                 iconFader.attach(composeView)
+ 
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowController.kt b/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowController.kt
+index 607b9f4fd72701b654ff3d13a21c61d4e6527cc5..08b4ccd5fdcab4140964916427fecd954acb0da1 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowController.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowController.kt
+@@ -33,6 +33,12 @@ interface StatusBarWindowController {
+     /** Rereads the status bar height and reapplies the current state if the height is different. */
+     fun refreshStatusBarHeight()
+ 
++    /**
++     * Makes the window taller than the status bar, for content that is drawn below it. The insets
++     * and the touchable area of the status bar stay the same.
++     */
++    fun setExtraHeight(extraHeight: Int) {}
++
+     /** Adds the status bar view to the window manager. */
+     fun attach()
+ 
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java b/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java
+index 7e21e55cbb259908cee34689da376b74a31efc0b..c193758776de09e8b8eee1ee8108fa2c5b3dce10 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowControllerImpl.java
+@@ -90,6 +90,7 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController
+     private final LogBuffer mLogBuffer;
+     private final int mDisplayId;
+     private int mBarHeight = -1;
++    private int mExtraHeight = 0;
+     private final State mCurrentState = new State();
+     private boolean mIsAttached;
+ 
+@@ -168,6 +169,14 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController
+         }
+     }
+ 
++    @Override
++    public void setExtraHeight(int extraHeight) {
++        if (mExtraHeight == extraHeight) return;
++        mExtraHeight = extraHeight;
++        mStatusBarWindowView.setExtraHeight(extraHeight);
++        apply(mCurrentState);
++    }
++
+     @Override
+     public void attach() {
+         if (StatusBarConnectedDisplays.isEnabled()) {
+@@ -391,11 +400,13 @@ public class StatusBarWindowControllerImpl implements StatusBarWindowController
+ 
+     private void applyHeight(State state) {
+         mLpChanged.height =
+-                state.mIsLaunchAnimationRunning ? ViewGroup.LayoutParams.MATCH_PARENT : mBarHeight;
++                state.mIsLaunchAnimationRunning ? ViewGroup.LayoutParams.MATCH_PARENT
++                        : mBarHeight + mExtraHeight;
+         for (int rot = Surface.ROTATION_0; rot <= Surface.ROTATION_270; rot++) {
+             int height = SystemBarUtils.getStatusBarHeightForRotation(mContext, rot);
+             mLpChanged.paramsForRotation[rot].height =
+-                    state.mIsLaunchAnimationRunning ? ViewGroup.LayoutParams.MATCH_PARENT : height;
++                    state.mIsLaunchAnimationRunning ? ViewGroup.LayoutParams.MATCH_PARENT
++                            : height + mExtraHeight;
+             // The status bar height could change at runtime if one display has a cutout while
+             // another doesn't (like some foldables). It could also change when using debug cutouts.
+             // So, we need to re-fetch the height and re-apply it to the insets each time to avoid
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowView.java b/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowView.java
+index 7884489472f7afcdde87d531f18be61ca14ab5e0..f571cc8dd9df4ace475f64f984aba9f2c395cb8a 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowView.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowView.java
+@@ -18,6 +18,10 @@ package com.android.systemui.statusbar.window;
+ 
+ import static android.view.WindowInsets.Type.systemBars;
+ 
++import android.graphics.Rect;
++import android.graphics.Region;
++import android.view.MotionEvent;
++import android.view.ViewTreeObserver;
+ import android.content.Context;
+ import android.content.res.Configuration;
+ import android.graphics.Insets;
+@@ -30,6 +34,8 @@ import android.widget.FrameLayout;
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ 
++import com.android.systemui.res.R;
++import com.android.systemui.statusbar.phone.PhoneStatusBarView;
+ import com.android.systemui.compose.ComposeInitializer;
+ import com.android.systemui.statusbar.core.StatusBarRootModernization;
+ import com.android.systemui.statusbar.data.repository.StatusBarConfigurationController;
+@@ -49,6 +55,11 @@ public class StatusBarWindowView extends FrameLayout {
+ 
+     private float mTouchDownY = 0;
+ 
++    private int mExtraHeight = 0;
++    private boolean mIslandTouch = false;
++    private final ViewTreeObserver.OnComputeInternalInsetsListener mInsetsListener =
++            this::computeTouchableRegion;
++
+     @Nullable private StatusBarConfigurationController mConfigurationController;
+ 
+     public StatusBarWindowView(Context context, AttributeSet attrs) {
+@@ -56,9 +67,45 @@ public class StatusBarWindowView extends FrameLayout {
+         setClipChildren(false);
+     }
+ 
++    /** Sets how far the window reaches below the status bar. */
++    void setExtraHeight(int extraHeight) {
++        mExtraHeight = extraHeight;
++        requestLayout();
++    }
++
++    private void computeTouchableRegion(ViewTreeObserver.InternalInsetsInfo info) {
++        final PhoneStatusBarView bar = findViewById(R.id.status_bar);
++        // The window covers the whole screen while a launch animation runs.
++        if (mExtraHeight <= 0 || bar == null || getHeight() > bar.getHeight() + mExtraHeight) {
++            info.setTouchableInsets(ViewTreeObserver.InternalInsetsInfo.TOUCHABLE_INSETS_FRAME);
++            return;
++        }
++        info.setTouchableInsets(ViewTreeObserver.InternalInsetsInfo.TOUCHABLE_INSETS_REGION);
++        info.touchableRegion.set(0, 0, getWidth(), bar.getHeight());
++        final Rect island = bar.getIslandBounds();
++        if (island != null) {
++            info.touchableRegion.op(island, Region.Op.UNION);
++        }
++    }
++
++    @Override
++    public boolean dispatchTouchEvent(MotionEvent event) {
++        // The island can be below the status bar views, which would never get its touches.
++        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
++            final PhoneStatusBarView bar = findViewById(R.id.status_bar);
++            mIslandTouch = mExtraHeight > 0 && bar != null && bar.isIslandTouch(event);
++        }
++        if (mIslandTouch) {
++            final PhoneStatusBarView bar = findViewById(R.id.status_bar);
++            return bar != null && bar.dispatchIslandTouch(event);
++        }
++        return super.dispatchTouchEvent(event);
++    }
++
+     @Override
+     public void onAttachedToWindow() {
+         super.onAttachedToWindow();
++        getViewTreeObserver().addOnComputeInternalInsetsListener(mInsetsListener);
+ 
+         if (StatusBarRootModernization.isEnabled()) {
+             ComposeInitializer.INSTANCE.onAttachedToWindow(this);
+@@ -67,6 +114,7 @@ public class StatusBarWindowView extends FrameLayout {
+ 
+     @Override
+     public void onDetachedFromWindow() {
++        getViewTreeObserver().removeOnComputeInternalInsetsListener(mInsetsListener);
+         super.onDetachedFromWindow();
+ 
+         if (StatusBarRootModernization.isEnabled()) {
+-- 
+2.43.0
+

@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Tue, 29 Dec 2026 15:44:54 +0000
+Subject: [PATCH 4/4] OomAdjuster: Keep a recently used game alive longer
+
+Only on phones with more than 4 GB, on smaller ones a kept game leaves
+too little memory for the app in use.
+
+Change-Id: If390afa92bd25061094242ec85c7499d9de4c308
+---
+ .../com/android/server/am/OomAdjuster.java     | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/services/core/java/com/android/server/am/OomAdjuster.java b/services/core/java/com/android/server/am/OomAdjuster.java
+index 115ae41d12ff441036e224ca22fcfdd70f528046..df54a27b0e449322adc04e04ad5cec410da48db9 100644
+--- a/services/core/java/com/android/server/am/OomAdjuster.java
++++ b/services/core/java/com/android/server/am/OomAdjuster.java
+@@ -1161,6 +1161,17 @@ public class OomAdjuster {
+         }
+     }
+ 
++    private static final long RECENT_GAME_TIME_MS = 30 * 60 * 1000;
++    // On 4 GB phones a kept game leaves too little memory for the app in use.
++    private static final boolean KEEP_RECENT_GAME = Process.getTotalMemory() > 5L << 30;
++
++    private boolean isRecentGame(ProcessRecord app) {
++        return KEEP_RECENT_GAME && app.info != null
++                && app.info.category == ApplicationInfo.CATEGORY_GAME
++                && app.mState.getLastTopTime() > 0
++                && mInjector.getUptimeMillis() - app.mState.getLastTopTime() < RECENT_GAME_TIME_MS;
++    }
++
+     @GuardedBy({"mService", "mProcLock"})
+     protected void applyLruAdjust(ArrayList<ProcessRecord> lruList) {
+         final int numLru = lruList.size();
+@@ -1297,8 +1308,11 @@ public class OomAdjuster {
+                             // This process is a cached process holding activities...
+                             // assign it the next cached value for that type, and then
+                             // step that cached level.
+-                            state.setCurRawAdj(curCachedAdj + curCachedImpAdj);
+-                            state.setCurAdj(psr.modifyRawOomAdj(curCachedAdj + curCachedImpAdj));
++                            // A game the user left a short time ago is the last cached app to kill.
++                            final int rawAdj = isRecentGame(app) ? CACHED_APP_MIN_ADJ
++                                    : curCachedAdj + curCachedImpAdj;
++                            state.setCurRawAdj(rawAdj);
++                            state.setCurAdj(psr.modifyRawOomAdj(rawAdj));
+                             if (DEBUG_LRU) {
+                                 Slog.d(TAG_LRU, "Assigning activity LRU #" + i
+                                         + " adj: " + state.getCurAdj()
+-- 
+2.43.0
+

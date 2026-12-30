@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Mon, 28 Dec 2026 11:31:51 +0000
+Subject: [PATCH 4/5] DisplayPowerController: Do not ramp the brightness when
+ leaving doze
+
+---
+ .../server/display/DisplayPowerController.java      | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/display/DisplayPowerController.java b/services/core/java/com/android/server/display/DisplayPowerController.java
+index fea98d8b510aa6bc065c492642f54df0d7b2d01f..9e22c0bf59867251f7678913cdbd222480c7f8df 100644
+--- a/services/core/java/com/android/server/display/DisplayPowerController.java
++++ b/services/core/java/com/android/server/display/DisplayPowerController.java
+@@ -1835,6 +1835,11 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+             // right to the suggested brightness.
+             final boolean hasBrightnessBuckets =
+                     Display.isDozeState(state) && mBrightnessBucketsInDozeConfig;
++            // Always-on display can keep the screen in STATE_ON, so waking up from it would ramp up
++            // slowly from the doze brightness and hide the wake animation.
++            final boolean isLeavingDoze = state == Display.STATE_ON
++                    && isDozeReason(mBrightnessReason.getReason())
++                    && !isDozeReason(mBrightnessReasonTemp.getReason());
+             // If the color fade is totally covering the screen then we can change the backlight
+             // level without it being a noticeable jump since any actual content isn't yet visible.
+             final boolean isDisplayContentVisible =
+@@ -1888,7 +1893,7 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+             if (BrightnessUtils.isValidBrightnessValue(animateValue)
+                     && (animateValue != currentBrightness
+                     || sdrAnimateValue != currentSdrBrightness)) {
+-                boolean skipAnimation = initialRampSkip || hasBrightnessBuckets
++                boolean skipAnimation = initialRampSkip || hasBrightnessBuckets || isLeavingDoze
+                         || !isDisplayContentVisible || brightnessIsTemporary;
+                 final boolean isHdrOnlyChange = BrightnessSynchronizer.floatEquals(
+                         sdrAnimateValue, currentSdrBrightness);
+@@ -2480,6 +2485,12 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
+                 mBrightnessRangeController.getCurrentBrightnessMax());
+     }
+ 
++    private static boolean isDozeReason(int reason) {
++        return reason == BrightnessReason.REASON_DOZE
++                || reason == BrightnessReason.REASON_DOZE_DEFAULT
++                || reason == BrightnessReason.REASON_DOZE_MANUAL;
++    }
++
+     private void animateScreenBrightness(float target, float sdrTarget, float rate) {
+         animateScreenBrightness(target, sdrTarget, rate, /* ignoreAnimationLimits = */false);
+     }
+-- 
+2.43.0
+

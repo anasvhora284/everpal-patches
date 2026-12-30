@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Mon, 28 Dec 2026 11:31:51 +0000
+Subject: [PATCH 02/11] ScrimController: Guard against a crash
+
+---
+ .../com/android/systemui/statusbar/phone/ScrimController.java   | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java
+index 6e8c76e3c55373fc7dcbc0155d9f373d44fc20fd..d7d9c21e0588336a0b87b98f630798bfd160abd2 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java
+@@ -1442,8 +1442,8 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
+         setOrAdaptCurrentAnimation(mScrimInFront);
+         if (mScrimBehind != null) {
+             dispatchBackScrimState(mScrimBehind.getViewAlpha());
++            ScrimUtils.get(mScrimBehind.getContext()).onScrimDispatched();
+         }
+-        ScrimUtils.get(mScrimBehind.getContext()).onScrimDispatched();
+     }
+ 
+     /**
+-- 
+2.43.0
+

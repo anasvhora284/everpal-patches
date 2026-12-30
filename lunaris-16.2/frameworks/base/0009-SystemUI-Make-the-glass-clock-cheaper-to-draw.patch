@@ -1,0 +1,116 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Tue, 29 Dec 2026 10:44:05 +0000
+Subject: [PATCH 09/11] SystemUI: Make the glass clock cheaper to draw
+
+Skip the shader work that can't change a pixel, and let Skia drop the hidden
+text of the clock instead of building a mask for each digit.
+---
+ .../clockmaker/ClockGlassController.kt        |  7 ++++++
+ .../lunaris/clockmaker/ClockGlassShader.kt    | 23 ++++++++++++-------
+ 2 files changed, 22 insertions(+), 8 deletions(-)
+
+diff --git a/packages/SystemUI/clockmaker/src/org/lunaris/clockmaker/ClockGlassController.kt b/packages/SystemUI/clockmaker/src/org/lunaris/clockmaker/ClockGlassController.kt
+index 18be69efc966ede0ae177773c6b679805793ad86..809c6758cae1a35d33945ce0a23c1d2de8d5e6c1 100644
+--- a/packages/SystemUI/clockmaker/src/org/lunaris/clockmaker/ClockGlassController.kt
++++ b/packages/SystemUI/clockmaker/src/org/lunaris/clockmaker/ClockGlassController.kt
+@@ -7,6 +7,7 @@ package org.lunaris.clockmaker
+ 
+ import android.app.WallpaperManager
+ import android.graphics.Bitmap
++import android.graphics.BlendMode
+ import android.graphics.Canvas
+ import android.graphics.BlurMaskFilter
+ import android.graphics.Color
+@@ -34,6 +35,7 @@ class ClockGlassController(private val host: View) :
+     private class Entry(val view: TextView, val style: ClockGlassStyle, val date: Boolean,
+         private val ready: Runnable, private val scaled: Runnable) {
+         val originalShader = view.paint.shader
++        private val originalBlend = view.paint.blendMode
+         private val originalShadow = floatArrayOf(view.shadowRadius, view.shadowDx, view.shadowDy)
+         private var originalShadowColor = view.shadowColor
+         private var shadowCleared = false
+@@ -73,6 +75,7 @@ class ClockGlassController(private val host: View) :
+                     val saved = TextPaint(view.paint)
+                     try {
+                         view.paint.shader = null
++                        view.paint.blendMode = null
+                         view.paint.color = Color.WHITE
+                         view.paint.alpha = (255 * aodProgress).roundToInt()
+                         view.paint.clearShadowLayer()
+@@ -92,6 +95,7 @@ class ClockGlassController(private val host: View) :
+             if (!applied) return
+             if (view is ClockOutlineTextView) view.glassFill = null else view.overlay.remove(drawable)
+             view.paint.shader = originalShader
++            view.paint.blendMode = originalBlend
+             if (shadowCleared) view.setShadowLayer(0f, 0f, 0f, 0)
+             else view.setShadowLayer(originalShadow[0], originalShadow[1], originalShadow[2], originalShadowColor)
+             applied = false
+@@ -206,6 +210,7 @@ class ClockGlassController(private val host: View) :
+             val saved = TextPaint(view.paint)
+             try {
+                 view.paint.shader = null
++                view.paint.blendMode = null
+                 view.paint.color = Color.WHITE
+                 view.paint.alpha = 255
+                 view.paint.style = Paint.Style.FILL
+@@ -334,6 +339,8 @@ class ClockGlassController(private val host: View) :
+                 view.glassFill = ::drawGlass
+             } else {
+                 view.paint.shader = hidden
++                // Skia drops these draws. Without this it still builds a mask for each large digit.
++                view.paint.blendMode = BlendMode.DST
+                 view.setShadowLayer(0f, 0f, 0f, 0)
+                 if (!applied) view.overlay.add(drawable)
+                 drawable.setBounds(0, 0, view.width, view.height)
+diff --git a/packages/SystemUI/clockmaker/src/org/lunaris/clockmaker/ClockGlassShader.kt b/packages/SystemUI/clockmaker/src/org/lunaris/clockmaker/ClockGlassShader.kt
+index 4bf23b7455a721957e277757fb2d20155f43bb83..f08b2c422c9d922aa8ed0aa70ce93e4709e7f030 100644
+--- a/packages/SystemUI/clockmaker/src/org/lunaris/clockmaker/ClockGlassShader.kt
++++ b/packages/SystemUI/clockmaker/src/org/lunaris/clockmaker/ClockGlassShader.kt
+@@ -58,7 +58,7 @@ internal object ClockGlassShader {
+             float2 edge = clamp(min(p - glyphOrigin, glyphSize - p + glyphOrigin) * 0.5, 0.0, 1.0);
+             float coverage = smoothstep(0.05, 0.25, a) * edge.x * edge.y;
+             float shadow = 0.0;
+-            if (outline < 0.5 && shadowStrength > 0.0 && blurAmount > 0.0) {
++            if (a < 1.0 && outline < 0.5 && shadowStrength > 0.0 && blurAmount > 0.0) {
+                 float2 c = p + shadowOffset;
+                 float2 ir = shadowRadius * 0.5;
+                 float2 id = ir * 0.7071;
+@@ -101,8 +101,12 @@ internal object ClockGlassShader {
+             float2 split = n * chromatic * blurAmount * bulge * 2.0 * wallpaperSize.y;
+             half3 color = backgroundAt(bg + offset);
+             if (dateLens < 0.5 && chromatic * blurAmount > 0.0001) {
+-                color.r = sidesAt(bg + offset + split).r;
+-                color.b = sidesAt(bg + offset - split).b;
++                if (bulge > 0.0) {
++                    color.r = sidesAt(bg + offset + split).r;
++                    color.b = sidesAt(bg + offset - split).b;
++                } else {
++                    color.rb = sidesAt(bg).rb;
++                }
+             }
+             color = mix(color, tint.rgb, tintOpacity);
+             color = clamp((color - 0.5) * contrast + 0.5, 0.0, 1.0);
+@@ -121,11 +125,14 @@ internal object ClockGlassShader {
+             }
+             float sharp = rimMask * smoothstep(0.0, mix(2.5, 2.0, dateLens), light)
+                 * mix(1.05, 1.0, dateLens);
+-            float glowSpread = max(spread, softRim.y * 6.0);
+-            float glowAlpha = (alphaAt(p + float2(glowSpread, 0)) + alphaAt(p - float2(glowSpread, 0))
+-                + alphaAt(p + float2(0, glowSpread)) + alphaAt(p - float2(0, glowSpread))) * 0.25;
+-            float glowFall = clamp(a - glowAlpha, 0.0, 1.0);
+-            float glow = glowFall * glowFall * glowFall * smoothstep(0.3, 1.6, light) * 0.125 * softRim.x;
++            float glow = 0.0;
++            if (light > 0.3) {
++                float glowSpread = max(spread, softRim.y * 6.0);
++                float glowAlpha = (alphaAt(p + float2(glowSpread, 0)) + alphaAt(p - float2(glowSpread, 0))
++                    + alphaAt(p + float2(0, glowSpread)) + alphaAt(p - float2(0, glowSpread))) * 0.25;
++                float glowFall = clamp(a - glowAlpha, 0.0, 1.0);
++                glow = glowFall * glowFall * glowFall * smoothstep(0.3, 1.6, light) * 0.125 * softRim.x;
++            }
+             half3 surround = color / max(max(color.r, max(color.g, color.b)), 0.05);
+             half3 glowColor = mix(half3(1), clamp(surround, 0.0, 1.0), softRim.z);
+             float border = dateLens > 0.5 ? 0.0 : rimMask * smoothstep(0.0, 0.7, dark) * borderStrength * blurAmount * 0.7;
+-- 
+2.43.0
+

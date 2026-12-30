@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Mon, 28 Dec 2026 14:56:45 +0000
+Subject: [PATCH] FaceUnlock: Open the camera after the wake animation
+
+Opening the front camera right at wake makes SystemUI drop 31 to 42 frames
+in the AOD to lock screen animation. Wait 600 ms, until the animation has
+ended.
+---
+ src/co/aospa/sense/controller/FaceAuthenticationController.kt | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/co/aospa/sense/controller/FaceAuthenticationController.kt b/src/co/aospa/sense/controller/FaceAuthenticationController.kt
+index 35d5266fa007be0d89dcd12f4fc7b59f5eba6331..7fc7eaaee47ce2997f35210aec778b7f4c4d3ada 100644
+--- a/src/co/aospa/sense/controller/FaceAuthenticationController.kt
++++ b/src/co/aospa/sense/controller/FaceAuthenticationController.kt
+@@ -73,7 +73,7 @@ open class FaceAuthenticationController(
+     private var mTexture: SurfaceTexture? = null
+     fun start() {
+         Log.i(TAG, "start enter")
+-        mHandler!!.sendEmptyMessageDelayed(MSG_CAMERA_OPEN, 0)
++        mHandler!!.sendEmptyMessageDelayed(MSG_CAMERA_OPEN, CAMERA_OPEN_DELAY_MS)
+     }
+ 
+     private fun handleCameraOpen() {
+@@ -280,6 +280,8 @@ open class FaceAuthenticationController(
+         private const val MSG_CAMERA_ERROR = 101
+         private const val MSG_CAMERA_STATE_UPDATE = 102
+         private const val MSG_CAMERA_OPEN = 103
++        // Opening the camera during the AOD to lock screen animation freezes it on slow devices.
++        private const val CAMERA_OPEN_DELAY_MS = 600L
+         private const val MSG_FACE_UNLOCK_COMPARE = 1003
+         private const val MSG_FACE_UNLOCK_DETECT_AREA = 1004
+         private const val MSG_TIME_OUT_NO_FACE = 1
+-- 
+2.43.0
+

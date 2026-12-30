@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Tue, 29 Dec 2026 16:11:35 +0000
+Subject: [PATCH 11/11] SystemUI: Make the Lunaris bar narrower with a smaller
+ equalizer
+
+---
+ .../featurepods/popups/ui/compose/LunarisBarChip.kt      | 9 ++++++---
+ .../featurepods/popups/ui/compose/LunarisBarChipRow.kt   | 3 ++-
+ 2 files changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChip.kt b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChip.kt
+index 7d13e6f7325476b7f304889e5169731727b835bf..d39aefd15954226945f5de70922d117bfc015311 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChip.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChip.kt
+@@ -751,12 +751,12 @@ private fun LunarisBarChipContent(
+                         start =
+                             if (companion) 0.dp
+                             else
+-                                5.dp * scale +
++                                4.3.dp * scale +
+                                     if (sideCamera && !resting && gapAtStart) cameraGap else 0.dp,
+                         end =
+                             if (companion) 0.dp
+                             else
+-                                5.dp * scale +
++                                4.3.dp * scale +
+                                     if (sideCamera && !resting && !gapAtStart) cameraGap else 0.dp,
+                         top = if (companion) 0.dp else 3.dp * scale * heightScale.coerceAtMost(1f),
+                         bottom = if (companion) 0.dp else 3.dp * scale * heightScale.coerceAtMost(1f),
+@@ -890,12 +890,15 @@ private fun LunarisBarChipContent(
+                         val appIcon = media.appIcon
+                         if (equalizerShown) {
+                             if (measuring) {
+-                                Spacer(modifier.size(width = 16.1.dp, height = 14.dp))
++                                Spacer(modifier.size(width = 14.45.dp, height = 12.6.dp))
+                             } else {
+                                 AudioReactiveBars(
+                                     isPlaying = !settings.isReducedMotion,
+                                     color = equalizerColor,
+                                     modifier = modifier,
++                                    barWidth = 1.45.dp,
++                                    maxBarHeight = 12.6.dp,
++                                    spacing = 1.15.dp,
+                                     artworkDrawable =
+                                         (media.artworkIcon as? IconModel.Loaded)?.drawable,
+                                     active =
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChipRow.kt b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChipRow.kt
+index a6ebbdbf4aaa6d3c638d6cd592f35d6b4797210b..d904a1014e4573ac379f78d27af9acf735fdcc4f 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChipRow.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChipRow.kt
+@@ -22,7 +22,8 @@ import androidx.compose.ui.unit.dp
+ import kotlin.math.roundToInt
+ 
+ internal const val LunarisBarCameraGap = "lunaris_camera_gap"
+-private val ExtraWidth = 10.dp
++// Keeps the compact bar about 88 dp wide around a punch hole camera.
++private val ExtraWidth = (-2.5).dp
+ 
+ @Composable
+ internal fun LunarisBarChipRow(
+-- 
+2.43.0
+

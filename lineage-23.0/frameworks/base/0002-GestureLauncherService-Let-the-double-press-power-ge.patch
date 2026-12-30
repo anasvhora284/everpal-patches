@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Mon, 28 Dec 2026 11:31:51 +0000
+Subject: [PATCH 2/4] GestureLauncherService: Let the double press power
+ gesture be off by default
+
+---
+ .../java/com/android/server/GestureLauncherService.java  | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/services/core/java/com/android/server/GestureLauncherService.java b/services/core/java/com/android/server/GestureLauncherService.java
+index 28258ae47a65e776b62c51c6272b1b097d9f74cf..a5bda9aa8e81e5b644ea616b5c4ed6485e1c671b 100644
+--- a/services/core/java/com/android/server/GestureLauncherService.java
++++ b/services/core/java/com/android/server/GestureLauncherService.java
+@@ -549,7 +549,10 @@ public class GestureLauncherService extends SystemService {
+                 context.getContentResolver(),
+                 Settings.Secure.DOUBLE_TAP_POWER_BUTTON_GESTURE_ENABLED,
+                 getDoubleTapPowerGestureMode(context.getResources())
+-                        == DOUBLE_TAP_POWER_MULTI_TARGET_MODE ? 1 : 0,
++                        == DOUBLE_TAP_POWER_MULTI_TARGET_MODE
++                        && context.getResources().getInteger(
++                        R.integer.config_doubleTapPowerGestureMultiTargetDefaultAction) >= 0
++                        ? 1 : 0,
+                 userId)
+                 == 1;
+     }
+@@ -563,8 +566,8 @@ public class GestureLauncherService extends SystemService {
+         return Settings.Secure.getIntForUser(
+                 context.getContentResolver(),
+                 Settings.Secure.DOUBLE_TAP_POWER_BUTTON_GESTURE,
+-                context.getResources().getInteger(
+-                        R.integer.config_doubleTapPowerGestureMultiTargetDefaultAction),
++                Math.max(LAUNCH_CAMERA_ON_DOUBLE_TAP_POWER, context.getResources().getInteger(
++                        R.integer.config_doubleTapPowerGestureMultiTargetDefaultAction)),
+                 userId);
+     }
+ 
+-- 
+2.43.0
+

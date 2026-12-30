@@ -1,0 +1,4 @@
+upstream: LineageOS/android_frameworks_native
+base: 2856362fe39c39ccb836f307ead0f2b056960e40
+result-tree: 560afeeca3768ebf6446c0736907ee61764fdc77
+from: anasvhora284/android_frameworks_native anas/lineage-23.0 3d8ccc22280a884bceaa684db8a7d1a1188f5a8c

@@ -1,0 +1,169 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Mon, 28 Dec 2026 11:31:51 +0000
+Subject: [PATCH 5/5] SystemUI: LunarisBar: Make the island size settings work
+
+---
+ .../popups/ui/compose/LunarisBarChip.kt       |  6 +++--
+ .../popups/ui/compose/LunarisBarChipRow.kt    | 25 ++++++++++++++++---
+ .../StatusBarDynamicIslandContainer.kt        | 23 ++++++++++++++---
+ 3 files changed, 46 insertions(+), 8 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChip.kt b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChip.kt
+index 8c003b0bb2a6e8fbc7b7109ccb0e29c7164de5f0..b959fe48db5543a8451052383bd045a673d54242 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChip.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChip.kt
+@@ -712,6 +712,8 @@ private fun LunarisBarChipContent(
+             centerCamera = !companion && !resting && alignment == LunarisBarAlignment.CENTER,
+             spacing = 5.dp * scale,
+             companion = companion,
++            widthScale = widthScale,
++            textScale = (heightScale * scale).coerceAtMost(1f),
+             modifier =
+                 Modifier.graphicsLayer {
+                         if (legacy != null) {
+@@ -756,8 +758,8 @@ private fun LunarisBarChipContent(
+                             else
+                                 5.dp * scale +
+                                     if (sideCamera && !resting && !gapAtStart) cameraGap else 0.dp,
+-                        top = if (companion) 0.dp else 3.dp * scale,
+-                        bottom = if (companion) 0.dp else 3.dp * scale,
++                        top = if (companion) 0.dp else 3.dp * scale * heightScale.coerceAtMost(1f),
++                        bottom = if (companion) 0.dp else 3.dp * scale * heightScale.coerceAtMost(1f),
+                     ),
+         ) {
+             if (resting) {
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChipRow.kt b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChipRow.kt
+index 36a313a57b7368ee43c9e985fa84b01ffacdf85e..de67dd9469e857810eb915455dba4847ce4f777d 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChipRow.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChipRow.kt
+@@ -6,26 +6,41 @@ package com.android.systemui.statusbar.featurepods.popups.ui.compose
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.CompositionLocalProvider
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.layout.Layout
+ import androidx.compose.ui.layout.Measurable
+ import androidx.compose.ui.layout.Placeable
+ import androidx.compose.ui.layout.layoutId
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.unit.Density
+ import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.constrainHeight
+ import androidx.compose.ui.unit.constrainWidth
++import androidx.compose.ui.unit.dp
++import kotlin.math.roundToInt
+ 
+ internal const val LunarisBarCameraGap = "lunaris_camera_gap"
++private val ExtraWidth = 17.dp
+ 
+ @Composable
+ internal fun LunarisBarChipRow(
+     centerCamera: Boolean,
+     spacing: Dp,
+     companion: Boolean,
++    widthScale: Float,
++    textScale: Float,
+     modifier: Modifier = Modifier,
+     content: @Composable () -> Unit,
+ ) {
++    val density = LocalDensity.current
++    val textDensity =
++        if (textScale == 1f) density else Density(density.density, density.fontScale * textScale)
++    val scaledContent =
++        @Composable {
++            CompositionLocalProvider(LocalDensity provides textDensity, content = content)
++        }
+     if (!centerCamera) {
+         Row(
+             modifier = modifier,
+@@ -33,11 +48,11 @@ internal fun LunarisBarChipRow(
+                 if (companion) Arrangement.Center else Arrangement.spacedBy(spacing),
+             verticalAlignment = Alignment.CenterVertically,
+         ) {
+-            content()
++            scaledContent()
+         }
+         return
+     }
+-    Layout(content = content, modifier = modifier) { measurables, constraints ->
++    Layout(content = scaledContent, modifier = modifier) { measurables, constraints ->
+         val gapIndex = measurables.indexOfFirst { it.layoutId == LunarisBarCameraGap }
+         val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+         val gap = measurables[gapIndex].measure(childConstraints)
+@@ -61,7 +76,11 @@ internal fun LunarisBarChipRow(
+         val end = measureSide(measurables.drop(gapIndex + 1), fromEnd = true)
+         fun List<Placeable>.rowWidth() = sumOf { it.width } + space * (size - 1).coerceAtLeast(0)
+         val sideWidth = maxOf(start.rowWidth(), end.rowWidth())
+-        val width = constraints.constrainWidth(2 * (sideWidth + space) + gap.width)
++        val naturalWidth = 2 * (sideWidth + space) + gap.width + ExtraWidth.roundToPx()
++        // Shrinking may only use up the empty space, so icons never slide under the camera.
++        val minWidth = 2 * sideWidth + (gap.width - 8.dp.roundToPx()).coerceAtLeast(0)
++        val width =
++            constraints.constrainWidth(maxOf((naturalWidth * widthScale).roundToInt(), minWidth))
+         val height = constraints.constrainHeight((start + gap + end).maxOf { it.height })
+         layout(width, height) {
+             fun placeSide(children: List<Placeable>, left: Int) {
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandContainer.kt b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandContainer.kt
+index c8ed0364712b79416907944acc98af545cc52223..5bbd983e8df24f5237700e6f298be0ac952ce8c7 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandContainer.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandContainer.kt
+@@ -86,7 +86,9 @@ import androidx.compose.ui.platform.LocalView
+ import androidx.compose.ui.semantics.contentDescription
+ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.unit.LayoutDirection
++import androidx.compose.ui.unit.constrainHeight
+ import androidx.compose.ui.unit.dp
++import com.android.internal.policy.SystemBarUtils
+ import com.android.internal.util.lunaris.LunarisBarSettings
+ import com.android.systemui.islandevents.model.IslandEventOwner
+ import com.android.systemui.statusbar.featurepods.popups.data.repository.LunarisBarTransitionState
+@@ -1270,6 +1272,7 @@ private fun LunarisBarPositionedContent(
+     content: @Composable () -> Unit,
+ ) {
+     var origin by remember { mutableStateOf(Offset.Zero) }
++    val statusBarHeight = SystemBarUtils.getStatusBarHeight(LocalContext.current)
+     Layout(
+         content = content,
+         modifier =
+@@ -1304,8 +1307,19 @@ private fun LunarisBarPositionedContent(
+                 }
+                 .roundToInt()
+                 .coerceIn(1, constraints.maxWidth.coerceAtLeast(1))
++        // The host is the status bar without its top padding, which is too short for the pill.
++        val maxHeight = maxOf(constraints.maxHeight, statusBarHeight)
+         val placeable =
+-            measurables.single().measure(constraints.copy(minWidth = 0, maxWidth = availableWidth))
++            measurables
++                .single()
++                .measure(
++                    constraints.copy(
++                        minWidth = 0,
++                        maxWidth = availableWidth,
++                        minHeight = 0,
++                        maxHeight = maxHeight,
++                    )
++                )
+         val left =
+             lunarisBarChipLeft(
+                 alignment,
+@@ -1317,9 +1331,12 @@ private fun LunarisBarPositionedContent(
+                 offset,
+                 margin,
+             )
+-        layout(constraints.maxWidth, placeable.height) {
++        val height = constraints.constrainHeight(placeable.height)
++        layout(constraints.maxWidth, height) {
+             val expandedLeft = (left - hostLeft).roundToInt().toFloat()
+-            val expandedTop = settings.offsetY.dp.roundToPx().toFloat()
++            // A pill taller than the host grows up, as the window ends right below the host.
++            val expandedTop =
++                (settings.offsetY.dp.roundToPx() + height - placeable.height).toFloat()
+             val expandedX = expandedLeft.roundToInt()
+             val expandedY = expandedTop.roundToInt()
+             if (reveal == null) {
+-- 
+2.43.0
+

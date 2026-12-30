@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Mon, 28 Dec 2026 14:39:14 +0000
+Subject: [PATCH 2/2] codec2: Drop dummy work that comes back as finished
+
+The pipeline-paused workaround queues an empty work item. The MediaTek
+decoder service on everpal returns it with C2_OK, so it was handled as a
+decoded frame: it took an output slot and queued the next dummy work.
+The loop ran thousands of times per second and kept the input side
+blocked, so video froze while audio went on (Instagram stories).
+---
+ media/codec2/sfplugin/CCodecBufferChannel.cpp | 10 ++++++++++
+ media/codec2/sfplugin/PipelineWatcher.h       |  8 ++++++++
+ 2 files changed, 18 insertions(+)
+
+diff --git a/media/codec2/sfplugin/CCodecBufferChannel.cpp b/media/codec2/sfplugin/CCodecBufferChannel.cpp
+index f40d4e644bd75405adaedf65abf6bbd9015d5f6b..9f461061a047a60a836a6475ed1bdf35da5259da 100644
+--- a/media/codec2/sfplugin/CCodecBufferChannel.cpp
++++ b/media/codec2/sfplugin/CCodecBufferChannel.cpp
+@@ -2503,6 +2503,16 @@ bool CCodecBufferChannel::handleWork(
+     bool notifyClient = false;
+ 
+     if (work->result == C2_OK){
++        // Some HALs return the work from queueDummyWork() with C2_OK. Handling it as a
++        // decoded frame takes an output slot and queues the next dummy work, forever.
++        if ((work->input.flags & C2FrameData::FLAG_DROP_FRAME) && !mHasInputSurface
++                && work->worklets.size() == 1u && work->worklets.front()
++                && work->worklets.front()->output.buffers.empty()
++                && work->worklets.front()->output.configUpdate.empty()
++                && !mPipelineWatcher.lock()->contains(work->input.ordinal.frameIndex.peeku())) {
++            ALOGV("[%s] dummy work returned; omitted.", mName);
++            return false; // omitted
++        }
+         notifyClient = true;
+     } else if (work->result == C2_OMITTED) {
+         ALOGV("[%s] empty work returned; omitted.", mName);
+diff --git a/media/codec2/sfplugin/PipelineWatcher.h b/media/codec2/sfplugin/PipelineWatcher.h
+index 1be50a93ac315e3f94a8183629d88f434befdcf1..def92fc440c6df40d065d47261527bd74402e330 100644
+--- a/media/codec2/sfplugin/PipelineWatcher.h
++++ b/media/codec2/sfplugin/PipelineWatcher.h
+@@ -101,6 +101,14 @@ public:
+      */
+     void onWorkDone(uint64_t frameIndex);
+ 
++    /**
++     * \param frameIndex  input frame index
++     * \return  true if a work item with this index is in the pipeline
++     */
++    bool contains(uint64_t frameIndex) const {
++        return mFramesInPipeline.count(frameIndex) > 0;
++    }
++
+     /**
+      * Flush the pipeline.
+      */
+-- 
+2.43.0
+

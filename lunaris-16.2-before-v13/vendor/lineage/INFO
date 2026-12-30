@@ -1,0 +1,4 @@
+upstream: Lunaris-AOSP/vendor_lineage
+base: 79b167b32ade234b50f5350ad45f67b5b8ccde99
+result-tree: 2b5d5d7388a730e02c2d8198b21cdd1135f6e6f6
+from: anasvhora284/vendor_lineage anas/lunaris-16.2 941612c570d01a28ab6a3d3f7fadadbb49da07d5

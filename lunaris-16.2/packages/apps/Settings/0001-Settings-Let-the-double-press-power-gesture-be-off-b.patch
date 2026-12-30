@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Mon, 28 Dec 2026 11:31:51 +0000
+Subject: [PATCH] Settings: Let the double press power gesture be off by
+ default
+
+---
+ .../gestures/DoubleTapPowerSettingsUtils.java  | 18 +++++++++++++-----
+ 1 file changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/src/com/android/settings/gestures/DoubleTapPowerSettingsUtils.java b/src/com/android/settings/gestures/DoubleTapPowerSettingsUtils.java
+index b9fd35f2ad6f88ea72edec6fa9015d214cfc482c..41781537e7dc436ac6adfcb3e32bb083382ba6c2 100644
+--- a/src/com/android/settings/gestures/DoubleTapPowerSettingsUtils.java
++++ b/src/com/android/settings/gestures/DoubleTapPowerSettingsUtils.java
+@@ -82,7 +82,9 @@ final class DoubleTapPowerSettingsUtils {
+      */
+     public static boolean isDoubleTapPowerButtonGestureEnabled(@NonNull Context context) {
+         return Settings.Secure.getInt(
+-                context.getContentResolver(), DOUBLE_TAP_POWER_BUTTON_GESTURE_ENABLED, ON)
++                context.getContentResolver(),
++                DOUBLE_TAP_POWER_BUTTON_GESTURE_ENABLED,
++                getDefaultTargetAction(context) >= 0 ? ON : OFF)
+                 == ON;
+     }
+ 
+@@ -113,13 +115,19 @@ final class DoubleTapPowerSettingsUtils {
+         return Settings.Secure.getInt(
+                 context.getContentResolver(),
+                 DOUBLE_TAP_POWER_BUTTON_GESTURE_TARGET_ACTION,
+-                context.getResources()
+-                        .getInteger(
+-                                com.android.internal.R.integer
+-                                        .config_doubleTapPowerGestureMultiTargetDefaultAction))
++                Math.max(DOUBLE_TAP_POWER_BUTTON_CAMERA_LAUNCH_VALUE,
++                        getDefaultTargetAction(context)))
+                 == DOUBLE_TAP_POWER_BUTTON_CAMERA_LAUNCH_VALUE;
+     }
+ 
++    /** A negative default action means that the gesture is off until the user enables it. */
++    private static int getDefaultTargetAction(@NonNull Context context) {
++        return context.getResources()
++                .getInteger(
++                        com.android.internal.R.integer
++                                .config_doubleTapPowerGestureMultiTargetDefaultAction);
++    }
++
+     /**
+      * Sets double tap power button gesture behavior to launch the camera.
+      *
+-- 
+2.43.0
+

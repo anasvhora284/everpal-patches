@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ghosuto <clash.raja10@gmail.com>
+Date: Thu, 24 Dec 2026 11:53:10 +0000
+Subject: [PATCH 2/3] config: Update build version
+
+Signed-off-by: Ghosuto <clash.raja10@gmail.com>
+---
+ config/version.mk | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/config/version.mk b/config/version.mk
+index b6cae58b223737b3c4a62fabc70920394d67862c..ea51ce43b0807012babc63c6ee02bfdfd7755f0e 100644
+--- a/config/version.mk
++++ b/config/version.mk
+@@ -2,7 +2,7 @@ PRODUCT_VERSION_MAJOR = 16
+ PRODUCT_VERSION_MINOR = 0
+ 
+ # Increase Lunaris Version with each major release.
+-LUNARIS_VERSION := 3.14
++LUNARIS_VERSION := 3.15
+ LUNARIS_BUILD_TYPE ?= Community
+ 
+ ifeq ($(WITH_GMS),true)
+-- 
+2.43.0
+

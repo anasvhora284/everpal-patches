@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Thu, 24 Dec 2026 10:06:30 +0000
+Subject: [PATCH 1/2] audio: Allow legacy HALs without the latency mode
+ functions
+
+The MT6833 audio.primary HAL reports device version 3.2 but allocates an
+audio_stream_out that ends at set_playback_rate_parameters. It keeps a
+private pointer in the set_latency_mode slot, and the two functions after
+that are outside the allocation. setLatencyModeCallback() then jumps to a
+garbage address and the audio service crashes on every start (seen on an
+Android 17 system image).
+
+Add the legacy_hal_no_latency_modes soong config variable, which reports
+latency modes as not supported.
+
+Change-Id: I98d4a30e8e60c09d31f6aa190333ed81992f2dbb
+---
+ audio/core/all-versions/default/Android.bp    |  5 ++++-
+ audio/core/all-versions/default/StreamOut.cpp | 16 +++++++++++++---
+ 2 files changed, 17 insertions(+), 4 deletions(-)
+
+diff --git a/audio/core/all-versions/default/Android.bp b/audio/core/all-versions/default/Android.bp
+index c55eef454638451116ca57584b27897aa1202035..22432e697c375b71482c836a100b12660a79e9ca 100644
+--- a/audio/core/all-versions/default/Android.bp
++++ b/audio/core/all-versions/default/Android.bp
+@@ -181,7 +181,10 @@ cc_defaults {
+         "-DCOMMON_TYPES_MINOR_VERSION=0",
+         "-DCORE_TYPES_MINOR_VERSION=0",
+         "-include common/all-versions/VersionMacro.h",
+-    ],
++    ] + select(soong_config_variable("android_hardware_audio", "legacy_hal_no_latency_modes"), {
++        "true": ["-DLEGACY_HAL_NO_LATENCY_MODES"],
++        default: [],
++    }),
+ }
+ 
+ cc_library_shared {
+diff --git a/audio/core/all-versions/default/StreamOut.cpp b/audio/core/all-versions/default/StreamOut.cpp
+index 09df4ed43d06f739125f850171d9a56487514c5f..f9df2c31a15c045a97a009be66f912406416432a 100644
+--- a/audio/core/all-versions/default/StreamOut.cpp
++++ b/audio/core/all-versions/default/StreamOut.cpp
+@@ -763,8 +763,16 @@ int StreamOut::asyncEventCallback(stream_event_callback_type_t event, void* para
+ }
+ 
+ #if MAJOR_VERSION == 7 && MINOR_VERSION == 1
++// Some prebuilt legacy HALs report device version 3.2 but were built before the latency mode
++// functions were added to audio_stream_out. Reading them is then out of bounds.
++#ifdef LEGACY_HAL_NO_LATENCY_MODES
++static constexpr bool kHasLatencyModes = false;
++#else
++static constexpr bool kHasLatencyModes = true;
++#endif
++
+ Return<Result> StreamOut::setLatencyMode(LatencyMode mode) {
+-    return mStream->set_latency_mode != nullptr
++    return kHasLatencyModes && mStream->set_latency_mode != nullptr
+                    ? Stream::analyzeStatus(
+                              "set_latency_mode",
+                              mStream->set_latency_mode(mStream,
+@@ -778,7 +786,7 @@ Return<void> StreamOut::getRecommendedLatencyModes(getRecommendedLatencyModes_cb
+     size_t num_modes = AUDIO_LATENCY_MODE_CNT;
+     audio_latency_mode_t modes[AUDIO_LATENCY_MODE_CNT];
+ 
+-    if (mStream->get_recommended_latency_modes != nullptr &&
++    if (kHasLatencyModes && mStream->get_recommended_latency_modes != nullptr &&
+         mStream->get_recommended_latency_modes(mStream, &modes[0], &num_modes) == 0) {
+         if (num_modes == 0 || num_modes > AUDIO_LATENCY_MODE_CNT) {
+             ALOGW("%s invalid number of modes returned: %zu", __func__, num_modes);
+@@ -818,7 +826,9 @@ void StreamOut::latencyModeCallback(audio_latency_mode_t* modes, size_t num_mode
+ 
+ Return<Result> StreamOut::setLatencyModeCallback(
+         const sp<IStreamOutLatencyModeCallback>& callback) {
+-    if (mStream->set_latency_mode_callback == nullptr) return Result::NOT_SUPPORTED;
++    if (!kHasLatencyModes || mStream->set_latency_mode_callback == nullptr) {
++        return Result::NOT_SUPPORTED;
++    }
+     int result = mStream->set_latency_mode_callback(mStream, StreamOut::latencyModeCallback, this);
+     if (result == 0) {
+         mLatencyModeCallback = callback;
+-- 
+2.43.0
+

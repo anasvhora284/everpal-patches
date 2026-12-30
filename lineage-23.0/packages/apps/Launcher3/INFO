@@ -1,0 +1,4 @@
+upstream: LineageOS/android_packages_apps_Launcher3
+base: ffcf81e0f208d419aa1c995906e2c1f4e5a2e76b
+result-tree: 6fc9348ef715460a800e293be7eaea3f31ffdbac
+from: anasvhora284/android_packages_apps_Launcher3 anas/lineage-23.0 d9565329b7c84d57d208e1bd75c373f084b58a20

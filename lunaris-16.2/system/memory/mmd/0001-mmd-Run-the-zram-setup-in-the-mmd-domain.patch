@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Sun, 27 Dec 2026 16:19:39 +0000
+Subject: [PATCH 1/2] mmd: Run the zram setup in the mmd domain
+
+Change-Id: I8998d4f99245dff8d44f3818523991d104f7bfbb
+---
+ mmd.rc | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/mmd.rc b/mmd.rc
+index f814ce82a0d75da2870a91c90c00c634e4b62fa3..317e0224bf5040fd0eb8115109b1330d86721f3e 100644
+--- a/mmd.rc
++++ b/mmd.rc
+@@ -36,9 +36,10 @@ on property:mmd.enabled_aconfig=true
+ 
+     # Zram setup requires permissions to the /dev/loop-control device and
+     # other zram sysfs files. Doing the setup as root to avoid granting mmd
+-    # too many permissions for one time setup.
++    # too many permissions for one time setup. The su domain only exists on
++    # userdebug, so use the mmd domain or user builds end up without swap.
+     # This will be a no-op if mmd zram setup is disabled via system properties.
+-    exec u:r:su:s0 root -- /system/bin/mmd --setup-zram
++    exec u:r:mmd:s0 root -- /system/bin/mmd --setup-zram
+ 
+     # Start mmd service after zram is set up.
+     enable mmd
+-- 
+2.43.0
+

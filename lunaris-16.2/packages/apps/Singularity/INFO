@@ -1,0 +1,4 @@
+upstream: Lunaris-AOSP/packages_apps_Singularity
+base: 59fe596a39dd3edaef81d2b3d772119bdc5e3a17
+result-tree: e5466e7f5decb03d7aad6d04aa00d399b400660c
+from: anasvhora284/packages_apps_Singularity anas/lunaris-16.2-v13 dc5a263090804fdaab2181b3380d667bf86ac702

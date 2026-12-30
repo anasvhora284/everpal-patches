@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Sun, 27 Dec 2026 16:19:39 +0000
+Subject: [PATCH 3/3] release: Turn on the memory management daemon
+
+---
+ .../aconfig/bp4a/android.mmd.flags/Android.bp | 21 +++++++++++++++++++
+ .../mmd_enabled_flag_values.textproto         |  6 ++++++
+ ...RELEASE_MEMORY_MANAGEMENT_DAEMON.textproto |  4 ++++
+ 3 files changed, 31 insertions(+)
+ create mode 100644 release/aconfig/bp4a/android.mmd.flags/Android.bp
+ create mode 100644 release/aconfig/bp4a/android.mmd.flags/mmd_enabled_flag_values.textproto
+ create mode 100644 release/flag_values/bp4a/RELEASE_MEMORY_MANAGEMENT_DAEMON.textproto
+
+diff --git a/release/aconfig/bp4a/android.mmd.flags/Android.bp b/release/aconfig/bp4a/android.mmd.flags/Android.bp
+new file mode 100644
+index 0000000000000000000000000000000000000000..0ce4493178d1acf78930eb22ef6cd2a393b0f9af
+--- /dev/null
++++ b/release/aconfig/bp4a/android.mmd.flags/Android.bp
+@@ -0,0 +1,21 @@
++// Copyright 2025 Google Inc. All rights reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++aconfig_values {
++  name: "aconfig-values-lineage-bp4a-android.mmd.flags-all",
++  package: "android.mmd.flags",
++  srcs: [
++    "*.textproto",
++  ]
++}
++
+diff --git a/release/aconfig/bp4a/android.mmd.flags/mmd_enabled_flag_values.textproto b/release/aconfig/bp4a/android.mmd.flags/mmd_enabled_flag_values.textproto
+new file mode 100644
+index 0000000000000000000000000000000000000000..8760e906988063bd5d9f840e0f73fe57a1dadfa7
+--- /dev/null
++++ b/release/aconfig/bp4a/android.mmd.flags/mmd_enabled_flag_values.textproto
+@@ -0,0 +1,6 @@
++flag_value {
++  package: "android.mmd.flags"
++  name: "mmd_enabled"
++  state: ENABLED
++  permission: READ_ONLY
++}
+diff --git a/release/flag_values/bp4a/RELEASE_MEMORY_MANAGEMENT_DAEMON.textproto b/release/flag_values/bp4a/RELEASE_MEMORY_MANAGEMENT_DAEMON.textproto
+new file mode 100644
+index 0000000000000000000000000000000000000000..202d2a23bcbcd3e1299ed34875612d2b90065e10
+--- /dev/null
++++ b/release/flag_values/bp4a/RELEASE_MEMORY_MANAGEMENT_DAEMON.textproto
+@@ -0,0 +1,4 @@
++name: "RELEASE_MEMORY_MANAGEMENT_DAEMON"
++value {
++  bool_value: true
++}
+-- 
+2.43.0
+

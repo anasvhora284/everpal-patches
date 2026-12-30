@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Mon, 28 Dec 2026 11:31:51 +0000
+Subject: [PATCH 2/5] Launcher3: Keep the weather widget when the launcher
+ stops
+
+---
+ .../smartspace/SmartspaceController.java      | 25 ++++++++++++++-----
+ .../launcher3/smartspace/SmartspaceView.java  |  1 +
+ 2 files changed, 20 insertions(+), 6 deletions(-)
+
+diff --git a/src/com/android/launcher3/smartspace/SmartspaceController.java b/src/com/android/launcher3/smartspace/SmartspaceController.java
+index 6345716c7340922b1173a5730acd82c0bf83b626..40c4f5e2200d82e249432228f6a4caed5c5ccc1b 100644
+--- a/src/com/android/launcher3/smartspace/SmartspaceController.java
++++ b/src/com/android/launcher3/smartspace/SmartspaceController.java
+@@ -182,9 +182,13 @@ final class SmartspaceController implements QuickspaceController.OnDataListener,
+             });
+             mClock.start();
+         }
+-        if (SmartspaceEvent.WEATHER.isEnabled(mContext)) {
++        if (!SmartspaceEvent.WEATHER.isEnabled(mContext)) {
++            destroyWeather();
++        } else if (mWeather == null) {
+             mWeather = new QuickspaceController(mContext, true);
+             mWeather.addListener(this);
++        } else {
++            mWeather.onResume();
+         }
+         if (SmartspaceEvent.MUSIC.isEnabled(mContext)) {
+             try {
+@@ -220,11 +224,8 @@ final class SmartspaceController implements QuickspaceController.OnDataListener,
+         mClockCards = List.of();
+         if (mMediaRegistered) MSMHProxy.INSTANCE(mContext).removeMediaMetadataListener(this);
+         mMediaRegistered = false;
+-        if (mWeather != null) {
+-            mWeather.removeListener(this);
+-            mWeather.onDestroy();
+-            mWeather = null;
+-        }
++        // Destroying it deletes its widget, and binding a new one on every return to home is slow.
++        if (mWeather != null) mWeather.onPause();
+         disconnectSession();
+         mTargets.clear();
+         mLocal.clear();
+@@ -233,6 +234,18 @@ final class SmartspaceController implements QuickspaceController.OnDataListener,
+         mCalendarRefreshAt = Long.MAX_VALUE;
+     }
+ 
++    void destroy() {
++        stop();
++        destroyWeather();
++    }
++
++    private void destroyWeather() {
++        if (mWeather == null) return;
++        mWeather.removeListener(this);
++        mWeather.onDestroy();
++        mWeather = null;
++    }
++
+     private void connectSession() {
+         boolean enabled = false;
+         for (SmartspaceEvent event : SmartspaceEvent.values()) {
+diff --git a/src/com/android/launcher3/smartspace/SmartspaceView.java b/src/com/android/launcher3/smartspace/SmartspaceView.java
+index 57fbaaf8af6e06189ae3a2c109bc0c7beb3393f5..c82f2c28e91a293885d40592f91f8a8dfbd8e5f9 100644
+--- a/src/com/android/launcher3/smartspace/SmartspaceView.java
++++ b/src/com/android/launcher3/smartspace/SmartspaceView.java
+@@ -147,6 +147,7 @@ final class SmartspaceView extends LinearLayout {
+     @Override
+     protected void onDetachedFromWindow() {
+         setActive(false);
++        mController.destroy();
+         super.onDetachedFromWindow();
+     }
+ 
+-- 
+2.43.0
+

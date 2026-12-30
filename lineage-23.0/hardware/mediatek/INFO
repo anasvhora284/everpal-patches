@@ -1,0 +1,4 @@
+upstream: LineageOS/android_hardware_mediatek
+base: 287e9393689fa73b2036f0ffe700f0748597616d
+result-tree: 0fba936f98b31ff6f92060872b1c2590ecc92354
+from: anasvhora284/android_hardware_mediatek anas/lineage-23.0 ffb008cade26258d86022cba61c4b0b37a29820b

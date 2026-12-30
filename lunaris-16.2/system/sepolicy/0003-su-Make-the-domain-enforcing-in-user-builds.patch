@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Tue, 29 Dec 2026 11:42:16 +0000
+Subject: [PATCH 3/3] su: Make the domain enforcing in user builds
+
+---
+ Android.bp    | 1 -
+ private/su.te | 6 ++++--
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/Android.bp b/Android.bp
+index 638108fd9aabe9f547ef88c5e9f8a4ecacf5d7b5..85731cff841fd03fa22cc0221cf9e645ef71d92e 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -717,7 +717,6 @@ precompiled_se_policy_binary {
+     ],
+     permissive_domains_on_user_builds: [
+         "backuptool",
+-        "su",
+     ],
+ }
+ 
+diff --git a/private/su.te b/private/su.te
+index 690f305ff32fb59b3c37b9a45ecc7f25e968fe93..d295e46045d2296f916e58d28cf5abd7bd86d494 100644
+--- a/private/su.te
++++ b/private/su.te
+@@ -133,5 +133,7 @@ userdebug_or_eng(`
+   typeattribute su hal_wifi_supplicant_client;
+ ')
+ 
+-# su is also permissive to permit setenforce.
+-permissive su;
++# su is also permissive to permit setenforce. User builds never enter it, except for
++# adb shell in recovery.
++userdebug_or_eng(`permissive su;')
++recovery_only(`permissive su;')
+-- 
+2.43.0
+

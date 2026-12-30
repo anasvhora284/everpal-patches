@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Mon, 28 Dec 2026 11:31:51 +0000
+Subject: [PATCH 1/2] LunarisBar: Limit the height to what fits in the status
+ bar
+
+---
+ res/xml/lunaris_bar_appearance.xml                              | 2 +-
+ .../lunaris/settings/fragments/statusbar/LunarisBarOptions.kt   | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/res/xml/lunaris_bar_appearance.xml b/res/xml/lunaris_bar_appearance.xml
+index e4b85cd2bfffd2b83364b8521ec9a6ea0857e2d2..5ebfab1f34b1665270ba188ba4f7d8c42fa2818b 100644
+--- a/res/xml/lunaris_bar_appearance.xml
++++ b/res/xml/lunaris_bar_appearance.xml
+@@ -61,7 +61,7 @@
+             android:persistent="false"
+             android:defaultValue="100"
+             settings:min="70"
+-            android:max="140"
++            android:max="112"
+             settings:interval="1" />
+ 
+         <SwitchPreferenceCompat
+diff --git a/src/org/lunaris/settings/fragments/statusbar/LunarisBarOptions.kt b/src/org/lunaris/settings/fragments/statusbar/LunarisBarOptions.kt
+index b96833bd529a8a8692d7e93334f4eb51184f44ca..8aed79f6267723ad2129eda41c7f072eacb2ac18 100644
+--- a/src/org/lunaris/settings/fragments/statusbar/LunarisBarOptions.kt
++++ b/src/org/lunaris/settings/fragments/statusbar/LunarisBarOptions.kt
+@@ -156,7 +156,7 @@ internal val lunarisBarAppearanceOptions =
+             "slider",
+             100,
+             70,
+-            140,
++            112,
+             system = true,
+         ),
+         LunarisBarOption("offset_x", "slider", 0, -200, 200),
+-- 
+2.43.0
+

@@ -1,0 +1,4 @@
+upstream: aosp:platform/system/memory/mmd
+base: 5113e35f85c1d47153d8cdba64d4f10a36f91d2d
+result-tree: 4c4f6729a21f48b05d5b4837dc58cf278ee608ac
+from: anasvhora284/system_memory_mmd anas/lunaris-16.2 49efd9e5cb17bc1961ac92a8a811aa07128412c8

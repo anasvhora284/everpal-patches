@@ -1,0 +1,4 @@
+upstream: Lunaris-AOSP/system_sepolicy
+base: 2be2221eab861e7e068b0d9585e9e55d55dd048b
+result-tree: 4c94b8863190d20d3a22b7bf543b70779a43a6ae
+from: anasvhora284/system_sepolicy anas/lunaris-16.2 e66d2d21708669d8ed1b6c3ff63e741d46719149

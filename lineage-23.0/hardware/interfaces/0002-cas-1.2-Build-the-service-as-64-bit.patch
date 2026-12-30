@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Tue, 29 Dec 2026 10:38:41 +0000
+Subject: [PATCH 2/2] cas: 1.2: Build the service as 64-bit
+
+---
+ cas/1.2/default/Android.bp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/cas/1.2/default/Android.bp b/cas/1.2/default/Android.bp
+index 5bc8bad5dd6b6357d5257e860a1a3fb3216b11f8..81308c68768b2bb040b7d2e10213d2a7dfd724be 100644
+--- a/cas/1.2/default/Android.bp
++++ b/cas/1.2/default/Android.bp
+@@ -21,7 +21,7 @@ cc_defaults {
+       "TypeConvert.cpp",
+     ],
+ 
+-    compile_multilib: "prefer32",
++    compile_multilib: "64",
+ 
+     shared_libs: [
+       "android.hardware.cas@1.0",
+-- 
+2.43.0
+

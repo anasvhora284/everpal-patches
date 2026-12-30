@@ -1,0 +1,4 @@
+upstream: LineageOS/android_hardware_interfaces
+base: 24422e9639fd5424611ff5e3d1c3ae62c86ffe0f
+result-tree: e5eef1dfad913969e3182a49f0816288bcb59148
+from: anasvhora284/android_hardware_interfaces anas/lineage-23.0 4aaa9b7f78b1e257a3ff4dc68a10d5135aef5d56

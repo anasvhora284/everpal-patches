@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Tue, 29 Dec 2026 07:00:02 +0000
+Subject: [PATCH] Launcher3: Fit widget clocks that are wider than their space
+
+A custom font can be wider than the one the widget chose its text size
+for, which cut off the last digit. Narrow such clock texts to fit.
+---
+ .../widget/LauncherAppWidgetHostView.java     |  8 ++
+ .../launcher3/widget/WidgetClockFitter.java   | 81 +++++++++++++++++++
+ 2 files changed, 89 insertions(+)
+ create mode 100644 src/com/android/launcher3/widget/WidgetClockFitter.java
+
+diff --git a/src/com/android/launcher3/widget/LauncherAppWidgetHostView.java b/src/com/android/launcher3/widget/LauncherAppWidgetHostView.java
+index a70805fcf732d35916e855fb521ad4a3cd98d373..2737bf6d4a6792518d6c38cb54fb30412cb3a2e5 100644
+--- a/src/com/android/launcher3/widget/LauncherAppWidgetHostView.java
++++ b/src/com/android/launcher3/widget/LauncherAppWidgetHostView.java
+@@ -284,6 +284,14 @@ public class LauncherAppWidgetHostView extends BaseLauncherAppWidgetHostView
+         }
+     }
+ 
++    @Override
++    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
++        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
++        if (WidgetClockFitter.fit(this)) {
++            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
++        }
++    }
++
+     @Override
+     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+         super.onLayout(changed, left, top, right, bottom);
+diff --git a/src/com/android/launcher3/widget/WidgetClockFitter.java b/src/com/android/launcher3/widget/WidgetClockFitter.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..1eb6ba43b8994fd1f5ca19e112d79fc2a1086d88
+--- /dev/null
++++ b/src/com/android/launcher3/widget/WidgetClockFitter.java
+@@ -0,0 +1,81 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.android.launcher3.widget;
++
++import android.text.Layout;
++import android.text.TextPaint;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.TextClock;
++
++/**
++ * Narrows clock and date texts that do not fit in their widget. Clock widgets choose a fixed text
++ * size, so a system font that is wider than expected gets cut off at the end.
++ */
++final class WidgetClockFitter {
++
++    private static final float MIN_SCALE = 0.6f;
++    private static final float TOLERANCE = 0.005f;
++
++    private WidgetClockFitter() {}
++
++    /** Returns true if a text changed and the widget has to be measured again. */
++    static boolean fit(ViewGroup parent) {
++        boolean changed = false;
++        for (int i = 0; i < parent.getChildCount(); i++) {
++            final View child = parent.getChildAt(i);
++            if (child.getVisibility() == View.GONE) continue;
++            if (child instanceof TextClock) {
++                changed |= fitClock((TextClock) child);
++            } else if (child instanceof ViewGroup) {
++                changed |= fit((ViewGroup) child);
++            }
++        }
++        return changed;
++    }
++
++    private static boolean fitClock(TextClock clock) {
++        // Clocks with a fixed size are not meant to be read, like the 1 px one in Google Clock.
++        final ViewGroup.LayoutParams lp = clock.getLayoutParams();
++        if (lp == null || lp.width != ViewGroup.LayoutParams.WRAP_CONTENT
++                || clock.getMaxLines() != 1) {
++            return false;
++        }
++        final int available = clock.getMeasuredWidth() - clock.getCompoundPaddingLeft()
++                - clock.getCompoundPaddingRight();
++        if (available <= 0) return false;
++
++        final float current = clock.getTextScaleX();
++        final TextPaint paint = new TextPaint(clock.getPaint());
++        paint.setTextScaleX(1f);
++        final CharSequence text = clock.getTransformationMethod() == null ? clock.getText()
++                : clock.getTransformationMethod().getTransformation(clock.getText(), clock);
++        final float natural = (float) Math.ceil(Layout.getDesiredWidth(text, paint));
++        if (natural <= 0) return false;
++
++        final float scale;
++        if (natural * current > available + 1) {
++            scale = Math.max(MIN_SCALE, (available - 1) / natural);
++        } else if (current < 1f && natural <= available) {
++            scale = 1f;
++        } else {
++            return false;
++        }
++        if (Math.abs(scale - current) < TOLERANCE) return false;
++        clock.setTextScaleX(scale);
++        return true;
++    }
++}
+-- 
+2.43.0
+

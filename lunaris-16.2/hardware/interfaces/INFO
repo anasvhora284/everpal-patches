@@ -1,0 +1,4 @@
+upstream: Lunaris-AOSP/hardware_interfaces
+base: 5ffbb7b5b95f5251ab48521b7dc8d2d6e60a95fe
+result-tree: 20bc490e33b9948a5140be89d0ebb083e5d598b5
+from: anasvhora284/hardware_interfaces anas/lunaris-16.2 c401a6687edaf41e49e9f9266870e04258877928

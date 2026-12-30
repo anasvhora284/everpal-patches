@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Mon, 28 Dec 2026 09:53:15 +0000
+Subject: [PATCH] InCallService: Do not change the speaker gain while a call
+ rings
+
+The HAL wants AudioSystem device bits, but got AudioDeviceInfo types.
+TYPE_BLUETOOTH_SCO is 7, which the HAL reads as earpiece + speaker +
+headset, so it set the speaker amplifier to its headset + speaker gain
+while media was still playing. Use the right constants, and wait until
+the call is answered.
+---
+ .../mediatek/incallservice/CallStateListener.java          | 3 ++-
+ .../org/lineageos/mediatek/incallservice/GainUtils.java    | 7 +++----
+ 2 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/InCallService/src/org/lineageos/mediatek/incallservice/CallStateListener.java b/InCallService/src/org/lineageos/mediatek/incallservice/CallStateListener.java
+index 5c42a91940ef1dfe23488716e0dac894588d810d..ce7aa9ebaedbd8fa824458dab63e4c98afe0bc23 100644
+--- a/InCallService/src/org/lineageos/mediatek/incallservice/CallStateListener.java
++++ b/InCallService/src/org/lineageos/mediatek/incallservice/CallStateListener.java
+@@ -23,7 +23,8 @@ public class CallStateListener extends TelephonyCallback implements TelephonyCal
+ 
+     @Override
+     public void onCallStateChanged(int state) {
+-        if (state == TelephonyManager.CALL_STATE_OFFHOOK || state == TelephonyManager.CALL_STATE_RINGING) {
++        // Not while ringing: media still plays then, and this would change its amplifier gain.
++        if (state == TelephonyManager.CALL_STATE_OFFHOOK) {
+             Log.d(LOG_TAG, "CallStateListener: CALL_STATE_OFFHOOK, setting gain.");
+             GainUtils.setGainLevel(mAudioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL));
+         }
+diff --git a/InCallService/src/org/lineageos/mediatek/incallservice/GainUtils.java b/InCallService/src/org/lineageos/mediatek/incallservice/GainUtils.java
+index 2cafcaa467b8233b24da049233aa9811e679266e..ddea389e4ed6dd0095f815ac9cdbacd69f745feb 100644
+--- a/InCallService/src/org/lineageos/mediatek/incallservice/GainUtils.java
++++ b/InCallService/src/org/lineageos/mediatek/incallservice/GainUtils.java
+@@ -7,7 +7,6 @@
+ package org.lineageos.mediatek.incallservice;
+ 
+ import android.media.AudioSystem;
+-import android.media.AudioDeviceInfo;
+ import android.os.SystemProperties;
+ import android.util.Log;
+ 
+@@ -17,7 +16,7 @@ public class GainUtils {
+ 
+     /**
+      * Sets the gain level for a given audio device.
+-     * @param audioDevice The audio device to set the gain level for.
++     * @param audioDevice AudioSystem.DEVICE_OUT_* bit, not AudioDeviceInfo.TYPE_*.
+      * @param gainIndex The gain level to set.
+      * @param streamType The stream type to set the gain level for.
+      */
+@@ -33,7 +32,7 @@ public class GainUtils {
+      * @param gainIndex The gain level to set.
+      */
+     public static void setGainLevel(int gainIndex) {
+-        GainUtils.setGainLevel(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, gainIndex, AudioSystem.STREAM_VOICE_CALL);
+-        GainUtils.setGainLevel(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, gainIndex, AudioSystem.STREAM_VOICE_CALL);
++        GainUtils.setGainLevel(AudioSystem.DEVICE_OUT_EARPIECE, gainIndex, AudioSystem.STREAM_VOICE_CALL);
++        GainUtils.setGainLevel(AudioSystem.DEVICE_OUT_BLUETOOTH_SCO, gainIndex, AudioSystem.STREAM_VOICE_CALL);
+     }
+ }
+-- 
+2.43.0
+

@@ -1,0 +1,4 @@
+upstream: Lunaris-AOSP/packages_apps_Settings
+base: 58b6ca0768c033bc80b922d38b1f5053ddf936eb
+result-tree: d65fea1b45bfaca6ab5dd5e6bbc0c99723e860b1
+from: anasvhora284/packages_apps_Settings anas/lunaris-16.2 9654777720ce8ca73e98c380bce83388fc5e54b5

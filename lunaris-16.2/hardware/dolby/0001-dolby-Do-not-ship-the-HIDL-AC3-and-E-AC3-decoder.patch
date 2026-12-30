@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Tue, 29 Dec 2026 07:41:23 +0000
+Subject: [PATCH] dolby: Do not ship the HIDL AC3 and E-AC3 decoder
+
+The framework picks the AIDL Codec2 service, so it never looks at the HIDL
+default1 instance. The Dolby sound effect does not use any of this.
+---
+ configs/vintf/dolby_framework_matrix.xml |  8 --------
+ dolby.mk                                 | 15 +++------------
+ 2 files changed, 3 insertions(+), 20 deletions(-)
+
+diff --git a/configs/vintf/dolby_framework_matrix.xml b/configs/vintf/dolby_framework_matrix.xml
+index f157ff4078def4155433e97ad78949db15371696..726f419e2b8ce0caad552184b00cd42166893375 100644
+--- a/configs/vintf/dolby_framework_matrix.xml
++++ b/configs/vintf/dolby_framework_matrix.xml
+@@ -7,12 +7,4 @@
+             <instance>default</instance>
+         </interface>
+     </hal>
+-    <hal format="hidl" optional="true">
+-        <name>android.hardware.media.c2</name>
+-        <version>1.0</version>
+-        <interface>
+-            <name>IComponentStore</name>
+-            <instance>default1</instance>
+-        </interface>
+-    </hal>
+ </compatibility-matrix>
+diff --git a/dolby.mk b/dolby.mk
+index da6dd216de70fb6bdfa634655fe6648bf27092f0..93fed28b57b1eb20f46819e1b9ae3374babfe81a 100644
+--- a/dolby.mk
++++ b/dolby.mk
+@@ -27,8 +27,7 @@ BOARD_VENDOR_SEPOLICY_DIRS += $(DOLBY_PATH)/sepolicy/vendor
+ # HIDL
+ DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE += $(DOLBY_PATH)/configs/vintf/dolby_framework_matrix.xml
+ DEVICE_MANIFEST_FILE += \
+-    $(DOLBY_PATH)/configs/vintf/vendor.dolby.hardware.dms@2.0-service.xml \
+-    $(DOLBY_PATH)/configs/vintf/vendor.dolby.media.c2@1.0-service.xml
++    $(DOLBY_PATH)/configs/vintf/vendor.dolby.hardware.dms@2.0-service.xml
+ 
+ # Build codec2 packages
+ PRODUCT_PACKAGES += \
+@@ -39,8 +38,7 @@ PRODUCT_PACKAGES += \
+ 
+ # Configs
+ PRODUCT_COPY_FILES += \
+-    $(DOLBY_PATH)/configs/dax/dax-default.xml:$(TARGET_COPY_OUT_VENDOR)/etc/dolby/dax-default.xml \
+-    $(DOLBY_PATH)/configs/media/media_codecs_dolby_audio.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_dolby_audio.xml
++    $(DOLBY_PATH)/configs/dax/dax-default.xml:$(TARGET_COPY_OUT_VENDOR)/etc/dolby/dax-default.xml
+ 
+ # Dolby
+ PRODUCT_VENDOR_PROPERTIES += \
+@@ -62,20 +60,13 @@ PRODUCT_PACKAGES += \
+ 
+ # Proprietary-files
+ PRODUCT_COPY_FILES += \
+-    $(DOLBY_PATH)/proprietary/vendor/etc/init/vendor.dolby.hardware.dms@2.0-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.dolby.hardware.dms@2.0-service.rc \
+-    $(DOLBY_PATH)/proprietary/vendor/etc/init/vendor.dolby.media.c2@1.0-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.dolby.media.c2@1.0-service.rc
++    $(DOLBY_PATH)/proprietary/vendor/etc/init/vendor.dolby.hardware.dms@2.0-service.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/vendor.dolby.hardware.dms@2.0-service.rc
+ 
+ PRODUCT_PACKAGES += \
+     vendor.dolby.hardware.dms@2.0-impl \
+     vendor.dolby.hardware.dms@2.0 \
+     vendor.dolby.hardware.dms@2.0-service \
+-    vendor.dolby.media.c2@1.0-service \
+-    libcodec2_soft_ac4dec \
+-    libcodec2_soft_ddpdec \
+-    libcodec2_soft_dolby \
+-    libcodec2_store_dolby \
+     libdapparamstorage \
+-    libdeccfg \
+     libdlbdsservice \
+     libdlbpreg \
+     libspatializerparamstorage \
+-- 
+2.43.0
+

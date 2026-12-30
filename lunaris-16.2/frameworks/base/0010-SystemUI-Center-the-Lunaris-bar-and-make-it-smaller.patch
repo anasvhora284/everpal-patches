@@ -1,0 +1,377 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Tue, 29 Dec 2026 10:44:05 +0000
+Subject: [PATCH 10/11] SystemUI: Center the Lunaris bar and make it smaller
+
+Center the bar on the status bar icons instead of the bottom of its host, keep
+it on the screen when it is moved up, and take touches on the peek chip when it
+is moved down. Make the bar 28 dp high and show its outline by default.
+---
+ .../util/lunaris/LunarisBarSettings.java      |  4 +-
+ .../popups/ui/compose/LunarisBarChip.kt       | 10 ++--
+ .../popups/ui/compose/LunarisBarChipRow.kt    |  2 +-
+ .../popups/ui/compose/LunarisBarTheme.kt      |  2 +-
+ .../ui/compose/StatusBarDynamicIslandChip.kt  |  2 +-
+ .../StatusBarDynamicIslandContainer.kt        | 47 +++++++++++++++++--
+ .../statusbar/phone/PhoneStatusBarView.java   | 38 ++++++++++-----
+ .../shared/ui/composable/StatusBarRoot.kt     | 12 +++++
+ .../statusbar/window/StatusBarWindowView.java |  6 +--
+ 9 files changed, 94 insertions(+), 29 deletions(-)
+
+diff --git a/core/java/com/android/internal/util/lunaris/LunarisBarSettings.java b/core/java/com/android/internal/util/lunaris/LunarisBarSettings.java
+index f419e2df1c9cbd59c0407938bd14f139e967acc5..357fb25300799e2eb4a8d085776a2127f3ed14cf 100644
+--- a/core/java/com/android/internal/util/lunaris/LunarisBarSettings.java
++++ b/core/java/com/android/internal/util/lunaris/LunarisBarSettings.java
+@@ -241,7 +241,7 @@ public final class LunarisBarSettings {
+     public int getScaleAlignment() { return integer("mini_scale_alignment", 0, 0, 2); }
+     public float getMiniScale() { return integer("mini_scale", 100, 70, 200) / 100f; }
+     public int getOffsetX() { return integer("offset_x", 0, -200, 200); }
+-    public int getOffsetY() { return integer("offset_y", 0, -24, 100); }
++    public int getOffsetY() { return integer("offset_y", 0, -12, 100); }
+     public int getExpandedMode() { return integer("expanded_mode", 1, 0, 1); }
+     public boolean isFullWidth() { return integer("expanded_width", 1, 0, 1) == 0; }
+     public boolean isStackedCompact() { return enabled("stacked_compact", false); }
+@@ -287,7 +287,7 @@ public final class LunarisBarSettings {
+     }
+ 
+     public boolean outline(boolean dark) {
+-        return enabled(dark ? "outline_night" : "outline_day", dark);
++        return enabled(dark ? "outline_night" : "outline_day", true);
+     }
+ 
+     public boolean shadow(boolean dark) {
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChip.kt b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChip.kt
+index b959fe48db5543a8451052383bd045a673d54242..7d13e6f7325476b7f304889e5169731727b835bf 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChip.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChip.kt
+@@ -516,10 +516,10 @@ private fun LunarisBarChipContent(
+         else null
+     val artwork = media?.artworkIcon ?: viewModel.icons.firstOrNull()?.icon
+     val dimensions =
+-        (if (resting) settings.integer("camera_height", 24, 8, 64).dp else 32.dp) *
++        (if (resting) settings.integer("camera_height", 24, 8, 64).dp else 28.dp) *
+             heightScale *
+             scale
+-    val iconSize = (if (companion) 18.dp else 20.dp) * heightScale * scale
++    val iconSize = (if (companion) 16.dp else 18.dp) * heightScale * scale
+     @Composable
+     fun ChipSurface(modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
+         if (original && originalExpansion != null) {
+@@ -544,7 +544,7 @@ private fun LunarisBarChipContent(
+                             androidx.compose.material3.Icon(
+                                 lunarisBarUtilityGlyph(utility.type),
+                                 null,
+-                                Modifier.size(18.dp * heightScale * scale)
++                                Modifier.size(16.dp * heightScale * scale)
+                                     .lunarisBarStatusPulse(pulseIcon && !mainContentVisible)
+                                     .clip(shape),
+                                 tint = colors.miniContent,
+@@ -552,14 +552,14 @@ private fun LunarisBarChipContent(
+                         } else if (
+                             !IosMinimalChipGlyph(
+                                 viewModel = viewModel,
+-                                size = 20.dp * heightScale * scale,
++                                size = 18.dp * heightScale * scale,
+                                 animated = !measuring && !isShadeCollapsed && !mainContentVisible,
+                                 batteryPercentOverride = bluetoothBatteryLevel,
+                             ) && artwork != null
+                         ) {
+                             Icon(
+                                 artwork,
+-                                Modifier.size(18.dp * heightScale * scale)
++                                Modifier.size(16.dp * heightScale * scale)
+                                     .lunarisBarStatusPulse(pulseIcon && !mainContentVisible)
+                                     .clip(shape),
+                                 tint =
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChipRow.kt b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChipRow.kt
+index de67dd9469e857810eb915455dba4847ce4f777d..a6ebbdbf4aaa6d3c638d6cd592f35d6b4797210b 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChipRow.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarChipRow.kt
+@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
+ import kotlin.math.roundToInt
+ 
+ internal const val LunarisBarCameraGap = "lunaris_camera_gap"
+-private val ExtraWidth = 17.dp
++private val ExtraWidth = 10.dp
+ 
+ @Composable
+ internal fun LunarisBarChipRow(
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarTheme.kt b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarTheme.kt
+index 24cf7a8b0bb8d35d2767ddcf56b9daf3c699bdd5..c2a66b9cab8432d443c98465bdcf2a30df9d0e41 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarTheme.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/LunarisBarTheme.kt
+@@ -212,7 +212,7 @@ internal fun LunarisBarTheme(content: @Composable () -> Unit) {
+                     miniSurface = miniSurface.copy(alpha = settings.opacity(true, dark)),
+                     miniContent = miniForeground,
+                     accent = scheme.primary,
+-                    outline = foreground.copy(alpha = if (dark) 0.22f else 0.14f),
++                    outline = foreground.copy(alpha = 0.22f),
+                     dark = dark,
+                 )
+             val resolvedScheme =
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandChip.kt b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandChip.kt
+index b1e34d1d7f545883b90f15ace3c073e1375dd670..4502d4a98b23aac412f62609490a92a8215e0e0a 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandChip.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandChip.kt
+@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.dp
+ import kotlinx.coroutines.coroutineScope
+ import kotlinx.coroutines.launch
+ 
+-internal val DynamicIslandCompanionDiameter = 34.dp
++internal val DynamicIslandCompanionDiameter = 28.dp
+ internal val DynamicIslandCompanionGap = 8.dp
+ 
+ internal data class DynamicIslandCollapseState(
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandContainer.kt b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandContainer.kt
+index f6975f6a5b4cb695b41eb26b8a7e222f47828509..9972adbc64e84bddd26268c70fb03db914f32630 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandContainer.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/featurepods/popups/ui/compose/StatusBarDynamicIslandContainer.kt
+@@ -87,10 +87,12 @@ import androidx.compose.ui.semantics.contentDescription
+ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.unit.LayoutDirection
+ import androidx.compose.ui.unit.constrainHeight
++import androidx.compose.ui.res.dimensionResource
+ import androidx.compose.ui.unit.dp
+ import com.android.internal.policy.SystemBarUtils
+ import com.android.internal.util.lunaris.LunarisBarSettings
+ import com.android.systemui.islandevents.model.IslandEventOwner
++import com.android.systemui.res.R
+ import com.android.systemui.statusbar.featurepods.popups.data.repository.LunarisBarTransitionState
+ import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipId
+ import com.android.systemui.statusbar.featurepods.popups.ui.model.PopupChipModel
+@@ -114,6 +116,9 @@ import kotlinx.coroutines.launch
+ private const val COMPANION_MIN_TASKS = 2
+ private const val STACKED_PILL_REVEAL_MILLIS = 500L
+ 
++private val PillShadowRoom = 8.dp
++private val PillScreenMargin = 2.dp
++
+ private val SwipeThreshold = 36.dp
+ private val SwipeUpThreshold = 8.dp
+ 
+@@ -135,6 +140,7 @@ fun StatusBarDynamicIslandContainer(
+     eventTransitionChip: PopupChipModel.Shown? = null,
+     isStatusBarVisible: Boolean = true,
+     onIslandExtraHeightChanged: ((Int) -> Unit)? = null,
++    onIslandTouchBoundsChanged: ((Rect?) -> Unit)? = null,
+ ) {
+     LunarisBarTheme {
+         if (onIslandExtraHeightChanged != null) {
+@@ -168,6 +174,7 @@ fun StatusBarDynamicIslandContainer(
+                 collapseForShade,
+                 onIslandSwipeBoundsChanged,
+                 eventTransitionChip,
++                onIslandTouchBoundsChanged,
+             )
+         }
+     }
+@@ -178,10 +185,12 @@ fun StatusBarDynamicIslandContainer(
+ private fun LunarisBarExtraHeightEffect(hasChips: Boolean, onChanged: (Int) -> Unit) {
+     val settings = LocalLunarisBarState.current.settings
+     val currentOnChanged by rememberUpdatedState(onChanged)
+-    val offset = settings.offsetY
++    // The pill is centered on the icons, which are below the top padding of the status bar, so a
++    // pill as tall as the status bar reaches half of that padding below it.
++    val reach = dimensionResource(R.dimen.status_bar_padding_top) / 2 + settings.offsetY.dp
+     val extraHeight =
+-        if (offset > 0 && (hasChips || settings.isAlwaysVisible))
+-            with(LocalDensity.current) { (offset + settings.shadowElevation).dp.roundToPx() }
++        if (reach > 0.dp && (hasChips || settings.isAlwaysVisible))
++            with(LocalDensity.current) { (reach + PillShadowRoom).roundToPx() }
+         else 0
+     LaunchedEffect(extraHeight) {
+         // Let the pill finish its exit animation before the window shrinks.
+@@ -204,6 +213,7 @@ private fun LunarisBarContainer(
+     collapseForShade: Boolean,
+     onIslandSwipeBoundsChanged: ((Rect?, Boolean) -> Unit)?,
+     eventTransitionChip: PopupChipModel.Shown?,
++    onIslandTouchBoundsChanged: ((Rect?) -> Unit)?,
+ ) {
+     val state = LocalLunarisBarState.current
+     val morph = LocalLunarisBarMorphState.current
+@@ -231,12 +241,14 @@ private fun LunarisBarContainer(
+     val currentOnIslandBoundsChanged by rememberUpdatedState(onIslandBoundsChanged)
+     val currentOnIslandActiveChanged by rememberUpdatedState(onIslandActiveChanged)
+     val currentOnIslandSwipeBoundsChanged by rememberUpdatedState(onIslandSwipeBoundsChanged)
++    val currentOnIslandTouchBoundsChanged by rememberUpdatedState(onIslandTouchBoundsChanged)
+     val currentMediaVisibilityChanged by rememberUpdatedState(onMediaControlPopupVisibilityChanged)
+     DisposableEffect(Unit) {
+         onDispose {
+             currentOnIslandBoundsChanged(android.graphics.Rect())
+             currentOnIslandActiveChanged(false)
+             currentOnIslandSwipeBoundsChanged?.invoke(null, false)
++            currentOnIslandTouchBoundsChanged?.invoke(null)
+             currentMediaVisibilityChanged(false)
+         }
+     }
+@@ -632,6 +644,23 @@ private fun LunarisBarContainer(
+             !isPopupAnchorRedacted &&
+             state.morphs(activePopupChip.popupContent)
+     val showCompanionChip = (shownChip == null && popupAnchorChip == null) || morphPopupActive
++    val visibleCompanionBounds =
++        companionChipBounds?.takeIf {
++            !it.isEmpty &&
++                companionChip != null &&
++                showCompanionChip &&
++                measuredCompanionChipId == companionChip.chipId
++        }
++    val touchBounds =
++        if (swipeBounds == null || visibleCompanionBounds == null) swipeBounds
++        else
++            Rect(
++                minOf(swipeBounds.left, visibleCompanionBounds.left),
++                minOf(swipeBounds.top, visibleCompanionBounds.top),
++                maxOf(swipeBounds.right, visibleCompanionBounds.right),
++                maxOf(swipeBounds.bottom, visibleCompanionBounds.bottom),
++            )
++    LaunchedEffect(touchBounds) { currentOnIslandTouchBoundsChanged?.invoke(touchBounds) }
+     val companionDiameter = DynamicIslandCompanionDiameter * heightScale * settings.miniScale
+     val companionBalance = companionDiameter + DynamicIslandCompanionGap
+     val pillPlacement = remember { LunarisBarPillPlacement() }
+@@ -1361,9 +1390,17 @@ private fun LunarisBarPositionedContent(
+         val height = constraints.constrainHeight(placeable.height)
+         layout(constraints.maxWidth, height) {
+             val expandedLeft = (left - hostLeft).roundToInt().toFloat()
+-            // A pill taller than the host grows up, as the window ends right below the host.
++            // The host is centered in the status bar below its top padding.
++            val hostTop =
++                if (constraints.hasBoundedHeight)
++                    (statusBarHeight - constraints.maxHeight).coerceAtLeast(0) +
++                        (constraints.maxHeight - height) / 2
++                else 0
++            // Keep the whole pill on the screen when it is moved up.
+             val expandedTop =
+-                (settings.offsetY.dp.roundToPx() + height - placeable.height).toFloat()
++                (settings.offsetY.dp.roundToPx() + (height - placeable.height) / 2)
++                    .coerceAtLeast(PillScreenMargin.roundToPx() - hostTop)
++                    .toFloat()
+             val expandedX = expandedLeft.roundToInt()
+             val expandedY = expandedTop.roundToInt()
+             if (reveal == null) {
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
+index 74635635123ab51dda08b264c5f347eed1033710..12c359d3b2da49fea06eacd1580545b096b7a580 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/PhoneStatusBarView.java
+@@ -72,6 +72,7 @@ import java.util.Objects;
+ import java.util.function.BooleanSupplier;
+ 
+ public class PhoneStatusBarView extends FrameLayout implements Callbacks {
++    private static final float MIN_ISLAND_OVERHANG_DP = 7f;
+     private static final String TAG = "PhoneStatusBarView";
+ 
+     private final CommandQueue mCommandQueue;
+@@ -103,6 +104,8 @@ public class PhoneStatusBarView extends FrameLayout implements Callbacks {
+     private float mIslandDownY;
+     private boolean mIslandGesture;
+     private boolean mIslandHandlesSwipeDown;
++    private final Rect mIslandTouchBounds = new Rect();
++    private final int[] mIslandHostLocation = new int[2];
+     @Nullable private ViewGroup mIslandHost;
+     @Nullable private MotionEvent mIslandDownEvent;
+     private boolean mIslandTouchToShade;
+@@ -430,8 +433,20 @@ public class PhoneStatusBarView extends FrameLayout implements Callbacks {
+     public void setIslandSwipeBounds(@Nullable RectF bounds, boolean handlesSwipeDown) {
+         mIslandSwipeBounds = bounds;
+         mIslandHandlesSwipeDown = handlesSwipeDown;
++    }
++
++    /** Sets the bounds of the island and its peek chip, or null if they can't be touched. */
++    public void setIslandTouchBounds(@Nullable Rect bounds) {
++        final boolean wasBelow = isIslandBelowStatusBar();
++        if (bounds == null) mIslandTouchBounds.setEmpty(); else mIslandTouchBounds.set(bounds);
+         // Lets the window update its touchable region.
+-        requestLayout();
++        if (wasBelow || isIslandBelowStatusBar()) requestLayout();
++    }
++
++    private boolean isIslandBelowStatusBar() {
++        // A centered island reaches a few pixels below the status bar. Leave those to the app.
++        final float slop = MIN_ISLAND_OVERHANG_DP * getResources().getDisplayMetrics().density;
++        return !mIslandTouchBounds.isEmpty() && mIslandTouchBounds.bottom > getHeight() + slop;
+     }
+ 
+     /** Sets the compose view that draws the island. */
+@@ -447,20 +462,21 @@ public class PhoneStatusBarView extends FrameLayout implements Callbacks {
+         if (controller != null) controller.setExtraHeight(extraHeight);
+     }
+ 
+-    /** Returns the bounds of the island, or null if it can't be touched. */
++    /** Returns the bounds of the island if it takes touches below the status bar. */
+     @Nullable
+-    public Rect getIslandBounds() {
+-        if (mIslandSwipeBounds == null) return null;
+-        final Rect bounds = new Rect();
+-        mIslandSwipeBounds.roundOut(bounds);
+-        return bounds;
++    public Rect getIslandTouchBounds() {
++        return isIslandBelowStatusBar() ? mIslandTouchBounds : null;
+     }
+ 
+-    /** Whether this touch starts on the island. */
++    /** Whether this touch starts on a part of the island that is outside of its host view. */
+     public boolean isIslandTouch(MotionEvent event) {
+-        return mIslandHost != null && mIslandHost.getChildCount() > 0
+-                && mIslandSwipeBounds != null
+-                && mIslandSwipeBounds.contains(event.getRawX(), event.getRawY())
++        if (mIslandHost == null || mIslandHost.getChildCount() == 0
++                || !mIslandTouchBounds.contains((int) event.getRawX(), (int) event.getRawY())) {
++            return false;
++        }
++        mIslandHost.getLocationInWindow(mIslandHostLocation);
++        final float y = event.getY() - mIslandHostLocation[1];
++        return (y < 0 || y >= mIslandHost.getHeight())
+                 && (mIsStatusBarInteractiveSupplier == null
+                         || mIsStatusBarInteractiveSupplier.getAsBoolean());
+     }
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
+index c07ab0a7fd40dd87d5bb417fef8ef9c2848631b6..4467bfc0335e1f58dac35293c0518e22da3109b9 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
+@@ -373,6 +373,18 @@ fun StatusBarRoot(
+                                 onIslandMotionChanged = iconFader::setMotionSettings,
+                                 onIslandExtraHeightChanged =
+                                     phoneStatusBarView::setIslandExtraHeight,
++                                onIslandTouchBoundsChanged = { bounds ->
++                                    phoneStatusBarView.setIslandTouchBounds(
++                                        bounds?.let {
++                                            Rect(
++                                                it.left.toInt(),
++                                                it.top.toInt(),
++                                                it.right.toInt(),
++                                                it.bottom.toInt(),
++                                            )
++                                        }
++                                    )
++                                },
+                             )
+                         }
+                     }
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowView.java b/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowView.java
+index f571cc8dd9df4ace475f64f984aba9f2c395cb8a..66ab2595a24e0f045663422382f8f603e7e22fe6 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowView.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/window/StatusBarWindowView.java
+@@ -82,7 +82,7 @@ public class StatusBarWindowView extends FrameLayout {
+         }
+         info.setTouchableInsets(ViewTreeObserver.InternalInsetsInfo.TOUCHABLE_INSETS_REGION);
+         info.touchableRegion.set(0, 0, getWidth(), bar.getHeight());
+-        final Rect island = bar.getIslandBounds();
++        final Rect island = bar.getIslandTouchBounds();
+         if (island != null) {
+             info.touchableRegion.op(island, Region.Op.UNION);
+         }
+@@ -90,10 +90,10 @@ public class StatusBarWindowView extends FrameLayout {
+ 
+     @Override
+     public boolean dispatchTouchEvent(MotionEvent event) {
+-        // The island can be below the status bar views, which would never get its touches.
++        // The island can be outside of its parent views, which would never get its touches.
+         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+             final PhoneStatusBarView bar = findViewById(R.id.status_bar);
+-            mIslandTouch = mExtraHeight > 0 && bar != null && bar.isIslandTouch(event);
++            mIslandTouch = bar != null && bar.isIslandTouch(event);
+         }
+         if (mIslandTouch) {
+             final PhoneStatusBarView bar = findViewById(R.id.status_bar);
+-- 
+2.43.0
+
