@@ -1,4 +1,3 @@
 upstream: Lunaris-AOSP/packages_apps_Launcher3
-base: d3fbfc7874ca6005211c5c178647b17674a9c730
-result-tree: b37b134fad1381220f61258510caaa61f1f1473a
-from: anasvhora284/packages_apps_Launcher3 anas/lunaris-16.2 ef3fd3de033a4a05f7b796bd912f3e8f18b704df
+base: b3c20043be663d5f0a2ccbeebb1066f5e848685a
+result-tree: a0149a2a282b50f4ea3b9420d68929b55b46fed3

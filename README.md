@@ -37,12 +37,12 @@ Current Lunaris 16.2 set.
 | `hardware/dolby` | dolby: Do not ship the HIDL AC3 and E-AC3 decoder |
 | `hardware/interfaces` | cas: 1.2: Build the service as 64-bit |
 | `hardware/mediatek` | InCallService: Do not change the speaker gain while a call rings |
+| `hardware/xiaomi` | aidl: fingerprint: Report no sensor when none was opened |
 | `packages/apps/FaceUnlock` | FaceUnlock: Open the camera after the wake animation |
 | `packages/apps/Launcher3` | Launcher3: Pause the search bar and dock blur during app transitions |
 |  | Launcher3: Keep the weather widget when the launcher stops |
 |  | Launcher3: Fix the broken path of the locked camera icon |
 |  | Launcher3: Fit widget clocks that are wider than their space |
-|  | Launcher3: Don't rebuild the app drawer at each swipe up from an app |
 | `packages/apps/Settings` | Settings: Let the double press power gesture be off by default |
 | `packages/apps/Singularity` | LunarisBar: Limit the height to what fits in the status bar |
 |  | LunarisBar: Follow the new defaults and position range |
@@ -51,6 +51,7 @@ Current Lunaris 16.2 set.
 | `system/sepolicy` | sepolicy: Let mmd run mkswap for the zram setup |
 |  | vendor: Drop the nlmsg rules of the simulated Thread radio |
 |  | su: Make the domain enforcing in user builds |
+|  | mmd: Let the zram setup read mmd.zram.enabled |
 | `vendor/lineage` | release: Turn on the memory management daemon |
 
 ## lineage-23.0
