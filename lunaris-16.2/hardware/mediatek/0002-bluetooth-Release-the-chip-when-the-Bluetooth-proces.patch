@@ -1,0 +1,133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Fri, 1 Jan 2027 21:07:06 +0530
+Subject: [PATCH] bluetooth: Release the chip when the Bluetooth process dies
+
+The HAL never linked to the death of its client. When the Bluetooth
+process died without close(), the chip stayed powered and the HAL kept
+its old state. The next start got ALREADY_INITIALIZED, and the Bluetooth
+stack aborts on anything but SUCCESS, so turning Bluetooth on crashed
+once:
+
+  bluetooth.service.mediatek: initialize: Unexpected State 2
+  hci_backend_aidl.cc:40 initializationComplete: status == SUCCESS
+
+Link to the client and close when it dies. Also close a stale client in
+initialize() and go on, instead of reporting an error.
+---
+ aidl/bluetooth/BluetoothHci.cpp | 69 +++++++++++++++++++++------------
+ 1 file changed, 44 insertions(+), 25 deletions(-)
+
+diff --git a/aidl/bluetooth/BluetoothHci.cpp b/aidl/bluetooth/BluetoothHci.cpp
+index 6ec05ef..af7fe60 100644
+--- a/aidl/bluetooth/BluetoothHci.cpp
++++ b/aidl/bluetooth/BluetoothHci.cpp
+@@ -47,43 +47,44 @@ class BluetoothDeathRecipient {
+   public:
+     BluetoothDeathRecipient(BluetoothHci* hci) : mHci(hci) {}
+ 
+-    void LinkToDeath(const std::shared_ptr<IBluetoothHciCallbacks>& cb) {
++    // Watches the client, so that the chip is released when the client dies without close().
++    bool LinkToDeath(const std::shared_ptr<IBluetoothHciCallbacks>& cb) {
++        if (clientDeathRecipient_ == nullptr) {
++            clientDeathRecipient_ = AIBinder_DeathRecipient_new(OnDeath);
++        }
+         mCb = cb;
+-        clientDeathRecipient_ = AIBinder_DeathRecipient_new(OnDeath);
+-        auto linkToDeathReturnStatus = AIBinder_linkToDeath(
+-                mCb->asBinder().get(), clientDeathRecipient_, this /* cookie */);
+-        LOG_ALWAYS_FATAL_IF(linkToDeathReturnStatus != STATUS_OK,
+-                            "Unable to link to death recipient");
++        auto status = AIBinder_linkToDeath(mCb->asBinder().get(), clientDeathRecipient_,
++                                           this /* cookie */);
++        if (status != STATUS_OK) {
++            ALOGE("Unable to link to death recipient: %d", status);
++            mCb = nullptr;
++            return false;
++        }
++        return true;
+     }
+ 
+-    void UnlinkToDeath(const std::shared_ptr<IBluetoothHciCallbacks>& cb) {
+-        LOG_ALWAYS_FATAL_IF(cb != mCb, "Unable to unlink mismatched pointers");
++    void UnlinkToDeath() {
++        if (mCb == nullptr) return;
++        // A dead client is unlinked by libbinder
++        if (AIBinder_isAlive(mCb->asBinder().get())) {
++            AIBinder_unlinkToDeath(mCb->asBinder().get(), clientDeathRecipient_, this /* cookie */);
++        }
++        mCb = nullptr;
+     }
+ 
+     void serviceDied() {
+-        if (mCb != nullptr && !AIBinder_isAlive(mCb->asBinder().get())) {
+-            ALOGE("Bluetooth remote service has died");
+-        } else {
+-            ALOGE("BluetoothDeathRecipient::serviceDied called but service not dead");
++        if (mCb == nullptr || AIBinder_isAlive(mCb->asBinder().get())) {
++            ALOGW("BluetoothDeathRecipient::serviceDied called but the client is not dead");
+             return;
+         }
+-        {
+-            std::lock_guard<std::mutex> guard(mHasDiedMutex);
+-            has_died_ = true;
+-        }
++        ALOGE("Bluetooth remote service has died");
+         mHci->close();
+     }
+-    BluetoothHci* mHci;
+-    std::shared_ptr<IBluetoothHciCallbacks> mCb;
+-    AIBinder_DeathRecipient* clientDeathRecipient_;
+-    bool getHasDied() {
+-        std::lock_guard<std::mutex> guard(mHasDiedMutex);
+-        return has_died_;
+-    }
+ 
+   private:
+-    std::mutex mHasDiedMutex;
+-    bool has_died_{false};
++    BluetoothHci* mHci;
++    std::shared_ptr<IBluetoothHciCallbacks> mCb;
++    AIBinder_DeathRecipient* clientDeathRecipient_{nullptr};
+ };
+ 
+ void OnDeath(void* cookie) {
+@@ -103,6 +104,18 @@ ndk::ScopedAStatus BluetoothHci::initialize(const std::shared_ptr<IBluetoothHciC
+         return ndk::ScopedAStatus::fromServiceSpecificError(STATUS_BAD_VALUE);
+     }
+ 
++    // Only one client can exist. If the last one went away without close(), release the chip and
++    // start fresh: the Bluetooth stack aborts on any status other than SUCCESS.
++    bool stale_client;
++    {
++        std::lock_guard<std::mutex> guard(mStateMutex);
++        stale_client = mState == HalState::ONE_CLIENT;
++    }
++    if (stale_client) {
++        ALOGW("initialize: The last client did not close, closing it now");
++        close();
++    }
++
+     HalState old_state = HalState::READY;
+     {
+         std::lock_guard<std::mutex> guard(mStateMutex);
+@@ -149,6 +162,11 @@ ndk::ScopedAStatus BluetoothHci::initialize(const std::shared_ptr<IBluetoothHciC
+ 
+     ALOGI("%s:Bluetooth HCI initialized successfully, state = %d", __func__,
+           static_cast<int>(mState));
++
++    if (!mDeathRecipient->LinkToDeath(cb) && !AIBinder_isAlive(cb->asBinder().get())) {
++        ALOGE("initialize: The client is already dead");
++        close();
++    }
+     return ndk::ScopedAStatus::ok();
+ }
+ 
+@@ -163,6 +181,7 @@ ndk::ScopedAStatus BluetoothHci::close() {
+         mState = HalState::CLOSING;
+     }
+     ALOGI("%s: HalState set moving to CLOSING", __func__);
++    mDeathRecipient->UnlinkToDeath();
+     VendorInterface::Shutdown();
+     {
+         std::lock_guard<std::mutex> guard(mStateMutex);

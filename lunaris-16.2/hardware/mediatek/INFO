@@ -1,4 +1,4 @@
 upstream: LineageOS/android_hardware_mediatek
 base: 68f9be72a32bca66e7c63d69e9739b18f13c8b48
-result-tree: f5cf070876daa4e04e1f68e1dd2dd0aa8d880cda
+result-tree: 2f048ec0cf99d0d5968ddd4cef3f19b4e3af102a
 from: anasvhora284/android_hardware_mediatek anas/lunaris-16.2 84413193c56d357504ea5fba5dc37913f886afc8

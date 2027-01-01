@@ -37,6 +37,7 @@ Current Lunaris 16.2 set.
 | `hardware/dolby` | dolby: Do not ship the HIDL AC3 and E-AC3 decoder |
 | `hardware/interfaces` | cas: 1.2: Build the service as 64-bit |
 | `hardware/mediatek` | InCallService: Do not change the speaker gain while a call rings |
+|  | bluetooth: Release the chip when the Bluetooth process dies |
 | `packages/apps/FaceUnlock` | FaceUnlock: Open the camera after the wake animation |
 | `packages/apps/Launcher3` | Launcher3: Pause the search bar and dock blur during app transitions |
 |  | Launcher3: Keep the weather widget when the launcher stops |
