@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Mon, 28 Dec 2026 11:32:21 +0000
+Subject: [PATCH] mmd: Do not make the zram setup a critical service
+
+Change-Id: I9c8245142127979fd749ba926bc9610768ea5620
+---
+ mmd.rc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/mmd.rc b/mmd.rc
+index 317e022..265309a 100644
+--- a/mmd.rc
++++ b/mmd.rc
+@@ -2,7 +2,7 @@ service mmd /system/bin/mmd
+     class core
+     user mmd
+     group mmd system
+-    critical
++    # everpal: not critical, a failing mmd must not reboot the phone
+     # For calling swapon syscall
+     capabilities SYS_ADMIN
+     disabled
+-- 
+2.34.1
+

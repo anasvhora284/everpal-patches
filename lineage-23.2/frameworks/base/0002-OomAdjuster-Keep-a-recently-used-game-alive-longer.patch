@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Mon, 28 Dec 2026 11:31:51 +0000
+Subject: [PATCH] OomAdjuster: Keep a recently used game alive longer
+
+---
+ .../core/java/com/android/server/am/OomAdjuster.java | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/am/OomAdjuster.java b/services/core/java/com/android/server/am/OomAdjuster.java
+index 1ae9c6b72..1ff1d84f8 100644
+--- a/services/core/java/com/android/server/am/OomAdjuster.java
++++ b/services/core/java/com/android/server/am/OomAdjuster.java
+@@ -943,6 +943,14 @@ public abstract class OomAdjuster {
+         }
+     }
+ 
++    private static final long RECENT_GAME_TIME_MS = 30 * 60 * 1000;
++
++    private boolean isRecentGame(ProcessRecord app) {
++        return app.info != null && app.info.category == ApplicationInfo.CATEGORY_GAME
++                && app.getLastTopTime() > 0
++                && mInjector.getUptimeMillis() - app.getLastTopTime() < RECENT_GAME_TIME_MS;
++    }
++
+     @GuardedBy({"mService", "mProcLock"})
+     protected void applyLruAdjust(ArrayList<ProcessRecord> lruList) {
+         final int numLru = lruList.size();
+@@ -1044,7 +1052,9 @@ public abstract class OomAdjuster {
+                         // This process is a cached process holding activities...
+                         // assign it the next cached value for that type, and then
+                         // step that cached level.
+-                        final int rawAdj = curCachedAdj + curCachedImpAdj;
++                        // A game the user left a short time ago is the last cached app to kill.
++                        final int rawAdj = isRecentGame(app) ? CACHED_APP_MIN_ADJ
++                                : curCachedAdj + curCachedImpAdj;
+                         state.setCurRawAdj(rawAdj);
+                         state.setCurAdj(
+                                 applyBindAboveClientToAdj(psr.isHasAboveClient(), rawAdj));
+-- 
+2.34.1
+

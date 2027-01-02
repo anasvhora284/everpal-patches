@@ -1,0 +1,3 @@
+upstream: platform/system/memory/mmd
+base: 5113e35f85c1d47153d8cdba64d4f10a36f91d2d
+result-tree: 4c4f6729a21f48b05d5b4837dc58cf278ee608ac

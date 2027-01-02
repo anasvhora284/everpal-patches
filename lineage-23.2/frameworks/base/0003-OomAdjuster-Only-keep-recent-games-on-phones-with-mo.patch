@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Tue, 29 Dec 2026 07:41:23 +0000
+Subject: [PATCH] OomAdjuster: Only keep recent games on phones with more than
+ 4 GB
+
+---
+ services/core/java/com/android/server/am/OomAdjuster.java | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/am/OomAdjuster.java b/services/core/java/com/android/server/am/OomAdjuster.java
+index 1ff1d84f8..09eafc418 100644
+--- a/services/core/java/com/android/server/am/OomAdjuster.java
++++ b/services/core/java/com/android/server/am/OomAdjuster.java
+@@ -944,9 +944,11 @@ public abstract class OomAdjuster {
+     }
+ 
+     private static final long RECENT_GAME_TIME_MS = 30 * 60 * 1000;
++    // On 4 GB phones a kept game leaves too little memory for the app in use.
++    private static final boolean KEEP_RECENT_GAME = Process.getTotalMemory() > 5L << 30;
+ 
+     private boolean isRecentGame(ProcessRecord app) {
+-        return app.info != null && app.info.category == ApplicationInfo.CATEGORY_GAME
++        return KEEP_RECENT_GAME && app.info != null && app.info.category == ApplicationInfo.CATEGORY_GAME
+                 && app.getLastTopTime() > 0
+                 && mInjector.getUptimeMillis() - app.getLastTopTime() < RECENT_GAME_TIME_MS;
+     }
+-- 
+2.34.1
+

@@ -1,0 +1,3 @@
+upstream: LineageOS/android_system_sepolicy
+base: 885cc500f6078a766d1f6def5ce4c06c55841773
+result-tree: e2a13c61142a69d3c31bf0d4f8ad7beb0f6ff71d

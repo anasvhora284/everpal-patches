@@ -1,0 +1,3 @@
+upstream: LineageOS/android_packages_apps_Settings
+base: d9a45cff8d90efe138e5a55c38ffba4faf91a422
+result-tree: c928c35b52459f0d918cda4b4b4f76d7ad0477f3

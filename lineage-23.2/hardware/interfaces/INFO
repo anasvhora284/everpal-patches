@@ -1,0 +1,3 @@
+upstream: LineageOS/android_hardware_interfaces
+base: 82c9b52a80f1a7bd9cd6797d52d586334bfa6a0d
+result-tree: 538652ce69b8d6a68e6d8b3de8242b67bc407a15

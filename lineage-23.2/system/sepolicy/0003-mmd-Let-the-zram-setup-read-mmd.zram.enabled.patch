@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Fri, 1 Jan 2027 12:21:51 +0000
+Subject: [PATCH] mmd: Let the zram setup read mmd.zram.enabled
+
+---
+ private/mmd.te | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/private/mmd.te b/private/mmd.te
+index 91e9a52..8973370 100644
+--- a/private/mmd.te
++++ b/private/mmd.te
+@@ -9,6 +9,7 @@ init_daemon_domain(mmd)
+ set_prop(mmd, mmd_shared_status_prop)
+ set_prop(mmd, mmd_status_prop)
+ get_prop(mmd, mmd_prop)
++get_prop(mmd, mmd_shared_prop)
+ get_prop(mmd, device_config_mmd_native_prop)
+ 
+ # mmd binder setup
+-- 
+2.34.1
+

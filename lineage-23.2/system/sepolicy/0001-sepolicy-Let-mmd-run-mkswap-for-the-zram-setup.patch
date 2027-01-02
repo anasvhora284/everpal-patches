@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Sun, 27 Dec 2026 16:19:39 +0000
+Subject: [PATCH] sepolicy: Let mmd run mkswap for the zram setup
+
+---
+ private/mmd.te | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/private/mmd.te b/private/mmd.te
+index 7770865..91e9a52 100644
+--- a/private/mmd.te
++++ b/private/mmd.te
+@@ -29,6 +29,9 @@ allow mmd proc_meminfo:file r_file_perms;
+ allow mmd block_device:dir search;
+ allow mmd swap_block_device:blk_file rw_file_perms;
+ 
++# mkswap is a toolbox/toybox applet
++allow mmd toolbox_exec:file rx_file_perms;
++
+ # swapon syscall
+ allow mmd self:capability sys_admin;
+ 
+-- 
+2.34.1
+

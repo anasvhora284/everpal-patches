@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Tue, 29 Dec 2026 10:38:41 +0000
+Subject: [PATCH] vendor: Drop the nlmsg rules of the simulated Thread radio
+
+The nlmsg permission does not exist in the policy of older Android 16
+systems. With such a system the vendor policy fails to compile and the
+phone does not boot. Kernels before 6.13 do not need these rules.
+---
+ vendor/ot_rcp.te | 5 -----
+ 1 file changed, 5 deletions(-)
+
+diff --git a/vendor/ot_rcp.te b/vendor/ot_rcp.te
+index fd9cae2..5b6c070 100644
+--- a/vendor/ot_rcp.te
++++ b/vendor/ot_rcp.te
+@@ -15,9 +15,4 @@ allow ot_rcp self:udp_socket { bind create ioctl read setopt write };
+ allow ot_rcp node:udp_socket node_bind;
+ allow ot_rcp port:udp_socket name_bind;
+ allow ot_rcp self:netlink_route_socket create_socket_perms_no_ioctl;
+-# For kernel < 6.13
+ allow ot_rcp self:netlink_route_socket { nlmsg_read nlmsg_readpriv };
+-# For kernel >= 6.13
+-allow ot_rcp self:netlink_route_socket nlmsg;
+-allowxperm ot_rcp self:netlink_route_socket nlmsg unpriv_route_socket_nlmsgs;
+-allowxperm ot_rcp self:netlink_route_socket nlmsg RTM_GETLINK;
+-- 
+2.34.1
+

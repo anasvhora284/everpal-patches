@@ -1,0 +1,3 @@
+upstream: LineageOS/android_packages_apps_Trebuchet
+base: 4a794cfbb2dfb35b4cc7a5fc18e71594375f0726
+result-tree: 3ffeb990190c311c8527ef75be70a95b35d1e3ef

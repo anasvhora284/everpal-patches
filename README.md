@@ -54,6 +54,33 @@ Current Lunaris 16.2 set.
 |  | mmd: Let the zram setup read mmd.zram.enabled |
 | `vendor/lineage` | release: Turn on the memory management daemon |
 
+## lineage-23.2
+
+LineageOS 23.2 set, for the 64-bit only device tree.
+
+| Project | Patch |
+|---|---|
+| `frameworks/av` | codec2: aidl: keep ComponentStore at its Android 15 size |
+|  | codec2: Drop dummy work that comes back as finished |
+| `frameworks/base` | GestureLauncherService: Let the double press power gesture be off by default |
+|  | OomAdjuster: Keep a recently used game alive longer |
+|  | OomAdjuster: Only keep recent games on phones with more than 4 GB |
+|  | DisplayPowerController: Do not ramp the brightness when leaving doze |
+|  | display: Fade the backlight within 0.5 s when entering doze |
+| `frameworks/native` | RenderEngine: Convert video buffers only when the GPU draws them |
+| `hardware/interfaces` | cas: 1.2: Build the service as 64-bit |
+| `packages/apps/Launcher3` | Launcher3: Fit widget clocks that are wider than their space |
+| `packages/apps/Settings` | Settings: Let the double press power gesture be off by default |
+| `system/core` | fastbootd: Add an option to ignore the lock state |
+| `system/memory/mmd` | mmd: Run the zram setup in the mmd domain |
+|  | mmd: Do not make the zram setup a critical service |
+| `system/sepolicy` | sepolicy: Let mmd run mkswap for the zram setup |
+|  | vendor: Drop the nlmsg rules of the simulated Thread radio |
+|  | mmd: Let the zram setup read mmd.zram.enabled |
+| `vendor/lineage` | release: Turn on the memory management daemon |
+
+Also apply the `hardware/mediatek` and `hardware/dolby` patches of `lunaris-16.2`.
+
 ## lineage-23.0
 
 LineageOS 23.0 set.

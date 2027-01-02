@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Thu, 24 Dec 2026 09:49:32 +0000
+Subject: [PATCH] codec2: aidl: keep ComponentStore at its Android 15 size
+
+The MediaTek Codec2 service blob (MT6833, built against Android 15) creates
+the AIDL ComponentStore with SharedRefBase::make, so it allocates
+sizeof(ComponentStore) = 0x150 itself. Here the class is 0x160 because of
+mMultiAccessUnitReflector: the constructor and reportComponentBirth() then
+use memory past the allocation and the service crashes in createComponent().
+
+Move the helper out of the object. There is one store per process.
+
+Compile-tested only (sizeof checked: 0x160 before, 0x150 after). Not tested
+on a device.
+
+Change-Id: Iacc0bee9fdc10e6a31e4d70ea63040e86413069f
+---
+ media/codec2/hal/aidl/ComponentStore.cpp                  | 8 ++++++--
+ .../codec2/hal/aidl/include/codec2/aidl/ComponentStore.h  | 3 ---
+ 2 files changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/media/codec2/hal/aidl/ComponentStore.cpp b/media/codec2/hal/aidl/ComponentStore.cpp
+index 4daa6c8..3136124 100644
+--- a/media/codec2/hal/aidl/ComponentStore.cpp
++++ b/media/codec2/hal/aidl/ComponentStore.cpp
+@@ -63,6 +63,10 @@ using ::ndk::ScopedAStatus;
+ 
+ namespace /* unnamed */ {
+ 
++// File static, not a member: the MediaTek Codec2 service blob is built against
++// Android 15 headers and allocates sizeof(ComponentStore) itself.
++std::shared_ptr<C2ReflectorHelper> sMultiAccessUnitReflector;
++
+ struct StoreIntf : public ConfigurableC2Intf {
+     StoreIntf(const std::shared_ptr<C2ComponentStore>& store)
+           : ConfigurableC2Intf{store ? store->getName() : "", 0},
+@@ -161,7 +165,7 @@ ComponentStore::ComponentStore(const std::shared_ptr<C2ComponentStore>& store)
+     if (MultiAccessUnitHelper::isEnabledOnPlatform()) {
+         std::shared_ptr<C2ReflectorHelper> helper = std::make_shared<C2ReflectorHelper>();
+         mParamReflectors.push_back(helper);
+-        mMultiAccessUnitReflector = helper;
++        sMultiAccessUnitReflector = helper;
+     }
+ 
+     // Retrieve supported parameters from store
+@@ -252,7 +256,7 @@ std::shared_ptr<MultiAccessUnitInterface> ComponentStore::tryCreateMultiAccessUn
+                 // thus we pass the component's param reflector, which is mParamReflectors[0].
+                 multiAccessUnitIntf = std::make_shared<MultiAccessUnitInterface>(
+                         c2interface,
+-                        mMultiAccessUnitReflector);
++                        sMultiAccessUnitReflector);
+             }
+         }
+     }
+diff --git a/media/codec2/hal/aidl/include/codec2/aidl/ComponentStore.h b/media/codec2/hal/aidl/include/codec2/aidl/ComponentStore.h
+index bb4c596..0e8ac41 100644
+--- a/media/codec2/hal/aidl/include/codec2/aidl/ComponentStore.h
++++ b/media/codec2/hal/aidl/include/codec2/aidl/ComponentStore.h
+@@ -127,9 +127,6 @@ protected:
+     std::shared_ptr<C2ComponentStore> mStore;
+     std::vector<std::shared_ptr<C2ParamReflector>> mParamReflectors;
+ 
+-    // Reflector helper for MultiAccessUnitHelper
+-    std::shared_ptr<C2ReflectorHelper> mMultiAccessUnitReflector;
+-
+     std::map<C2Param::CoreIndex, std::shared_ptr<C2StructDescriptor>> mStructDescriptors;
+     std::set<C2Param::CoreIndex> mUnsupportedStructDescriptors;
+     std::set<C2String> mLoadedInterfaces;
+-- 
+2.34.1
+

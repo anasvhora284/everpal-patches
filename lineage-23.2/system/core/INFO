@@ -1,0 +1,3 @@
+upstream: LineageOS/android_system_core
+base: eb2de7321317226bbc1951382b3171fa59bb4d1d
+result-tree: 0ae42a7ed8886055274b98c707e82b74a80b9007
