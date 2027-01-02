@@ -1,0 +1,261 @@
+From 994576b1c0657a9a500b67676b2f16d9b2a70f6c Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Sat, 2 Jan 2027 20:30:31 +0000
+Subject: [PATCH 2/2] media: mtk-vcu: Support owned secure handles
+
+Add the ioctls the 64-bit vpud uses to get and release a secure buffer
+handle. Every handle belongs to the file that asked for it, so nobody
+else can release it and all are freed when the file is closed.
+---
+ drivers/media/platform/mtk-vcu/Makefile       |   1 +
+ .../media/platform/mtk-vcu/mtk_vcodec_mem.c   | 123 +++++++++++++++++-
+ .../media/platform/mtk-vcu/mtk_vcodec_mem.h   |   7 +
+ drivers/media/platform/mtk-vcu/mtk_vcu.c      |  29 +++++
+ 4 files changed, 157 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/media/platform/mtk-vcu/Makefile b/drivers/media/platform/mtk-vcu/Makefile
+index e6ab2da37..4ce9c7f77 100644
+--- a/drivers/media/platform/mtk-vcu/Makefile
++++ b/drivers/media/platform/mtk-vcu/Makefile
+@@ -28,3 +28,4 @@ endif
+ # mtk_vcodec_mem.c takes its buffers from ION
+ ccflags-y += -I$(srctree)/drivers/staging/android/ion
+ ccflags-y += -I$(srctree)/drivers/staging/android/ion/mtk
++ccflags-y += -I$(srctree)/drivers/misc/mediatek/trusted_mem/public
+diff --git a/drivers/media/platform/mtk-vcu/mtk_vcodec_mem.c b/drivers/media/platform/mtk-vcu/mtk_vcodec_mem.c
+index f873f7ec4..d7a4a9fb3 100644
+--- a/drivers/media/platform/mtk-vcu/mtk_vcodec_mem.c
++++ b/drivers/media/platform/mtk-vcu/mtk_vcodec_mem.c
+@@ -14,6 +14,121 @@
+ 
+ #include "mtk_vcodec_mem.h"
+ 
++#ifdef CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM
++#include "trusted_mem_api.h"
++
++struct vcu_secure_buffer {
++	u32 handle;
++	struct list_head list;
++};
++
++static u8 vcu_secure_owner[] = "mtk_vcu";
++
++int mtk_vcu_alloc_secure_handle(struct mtk_vcu_queue *vcu_queue,
++	struct mem_obj *mem_buff_data)
++{
++	struct vcu_secure_buffer *buffer;
++	u32 refcount = 0;
++	int ret;
++
++	if (!mem_buff_data->len ||
++	    mem_buff_data->len > CODEC_ALLOCATE_MAX_BUFFER_SIZE)
++		return -EINVAL;
++
++	buffer = kzalloc(sizeof(*buffer), GFP_KERNEL);
++	if (!buffer)
++		return -ENOMEM;
++
++	mutex_lock(&vcu_queue->mmap_lock);
++	if (vcu_queue->num_secure_buffers >= CODEC_MAX_BUFFER) {
++		ret = -ENOSPC;
++		goto free_buffer;
++	}
++	ret = trusted_mem_api_alloc_zero(TRUSTED_MEM_REQ_SVP, PAGE_SIZE,
++		mem_buff_data->len, &refcount, &buffer->handle,
++		vcu_secure_owner, 0);
++	if (ret || !buffer->handle) {
++		ret = ret == -ENOMEM ? -ENOMEM : -EIO;
++		goto free_buffer;
++	}
++	list_add_tail(&buffer->list, &vcu_queue->secure_buffers);
++	vcu_queue->num_secure_buffers++;
++	mem_buff_data->iova = 0;
++	mem_buff_data->va = 0;
++	mem_buff_data->pa = buffer->handle;
++	mutex_unlock(&vcu_queue->mmap_lock);
++	return 0;
++
++free_buffer:
++	mutex_unlock(&vcu_queue->mmap_lock);
++	kfree(buffer);
++	return ret;
++}
++
++int mtk_vcu_free_secure_handle(struct mtk_vcu_queue *vcu_queue,
++	struct mem_obj *mem_buff_data)
++{
++	struct vcu_secure_buffer *buffer;
++	int ret = -EINVAL;
++
++	if (!mem_buff_data->pa || mem_buff_data->pa > U32_MAX)
++		return -EINVAL;
++
++	mutex_lock(&vcu_queue->mmap_lock);
++	list_for_each_entry(buffer, &vcu_queue->secure_buffers, list) {
++		if (buffer->handle != mem_buff_data->pa)
++			continue;
++		ret = trusted_mem_api_unref(TRUSTED_MEM_REQ_SVP,
++			buffer->handle, vcu_secure_owner, 0);
++		if (ret) {
++			ret = -EIO;
++			break;
++		}
++		list_del(&buffer->list);
++		vcu_queue->num_secure_buffers--;
++		kfree(buffer);
++		mem_buff_data->iova = 0;
++		mem_buff_data->va = 0;
++		mem_buff_data->pa = 0;
++		break;
++	}
++	mutex_unlock(&vcu_queue->mmap_lock);
++	return ret;
++}
++
++static void mtk_vcu_release_secure_handles(struct mtk_vcu_queue *vcu_queue)
++{
++	struct vcu_secure_buffer *buffer, *next;
++	int ret;
++
++	list_for_each_entry_safe(buffer, next, &vcu_queue->secure_buffers, list) {
++		ret = trusted_mem_api_unref(TRUSTED_MEM_REQ_SVP,
++			buffer->handle, vcu_secure_owner, 0);
++		if (ret)
++			pr_err("[VCU] secure buffer release failed: %d\n", ret);
++		list_del(&buffer->list);
++		kfree(buffer);
++	}
++	vcu_queue->num_secure_buffers = 0;
++}
++#else
++int mtk_vcu_alloc_secure_handle(struct mtk_vcu_queue *vcu_queue,
++	struct mem_obj *mem_buff_data)
++{
++	return -EOPNOTSUPP;
++}
++
++int mtk_vcu_free_secure_handle(struct mtk_vcu_queue *vcu_queue,
++	struct mem_obj *mem_buff_data)
++{
++	return -EOPNOTSUPP;
++}
++
++static void mtk_vcu_release_secure_handles(struct mtk_vcu_queue *vcu_queue)
++{
++}
++#endif
++
+ /*
+  * #undef pr_debug
+  * #define pr_debug pr_info
+@@ -374,6 +489,7 @@ struct mtk_vcu_queue *mtk_vcu_mem_init(struct device *dev,
+ 		return NULL;
+ 	}
+ 	INIT_LIST_HEAD(&vcu_queue->pa_pages.list);
++	INIT_LIST_HEAD(&vcu_queue->secure_buffers);
+ 	vcu_queue->mem_ops = &vcu_buf_memops;
+ 	vcu_queue->dev = dev;
+ 	vcu_queue->cmdq_dev = cmdq_dev;
+@@ -394,6 +510,7 @@ void mtk_vcu_mem_release(struct mtk_vcu_queue *vcu_queue)
+ 
+ 	mutex_lock(&vcu_queue->mmap_lock);
+ 	pr_debug("Release vcu queue !\n");
++	mtk_vcu_release_secure_handles(vcu_queue);
+ 	if (vcu_queue->num_buffers != 0) {
+ 		for (buffer = 0; buffer < vcu_queue->num_buffers; buffer++) {
+ 			vcu_buffer = &vcu_queue->bufs[buffer];
+@@ -801,9 +918,9 @@ int vcu_buffer_cache_sync(struct device *dev, struct mtk_vcu_queue *vcu_queue,
+ 
+ 	for (buffer = 0; buffer < num_buffers; buffer++) {
+ 		vcu_buffer = &vcu_queue->bufs[buffer];
+-		if ((dma_addr + size) <=
+-			(vcu_buffer->iova + vcu_buffer->size) &&
+-			dma_addr >= vcu_buffer->iova) {
++		if (dma_addr >= vcu_buffer->iova &&
++		    dma_addr - vcu_buffer->iova <= vcu_buffer->size &&
++		    size <= vcu_buffer->size - (dma_addr - vcu_buffer->iova)) {
+ 			pr_debug("Cache %s %s buffer iova=%lx range=%d (%lx %d)\n",
+ 				(op == DMA_TO_DEVICE) ?
+ 				"clean" : "invalidate",
+diff --git a/drivers/media/platform/mtk-vcu/mtk_vcodec_mem.h b/drivers/media/platform/mtk-vcu/mtk_vcodec_mem.h
+index 60e64191c..2a7e34913 100644
+--- a/drivers/media/platform/mtk-vcu/mtk_vcodec_mem.h
++++ b/drivers/media/platform/mtk-vcu/mtk_vcodec_mem.h
+@@ -87,6 +87,8 @@ struct mtk_vcu_queue {
+ 	uint64_t map_buf_pa;
+ 	struct vcu_pa_pages pa_pages;
+ 	uint32_t map_buf_type;
++	struct list_head secure_buffers;
++	unsigned int num_secure_buffers;
+ };
+ 
+ /**
+@@ -149,6 +151,11 @@ int mtk_vcu_free_buffer(struct mtk_vcu_queue *vcu_queue,
+ int mtk_vcu_free_page(struct mtk_vcu_queue *vcu_queue,
+ 						struct mem_obj *mem_buff_data);
+ 
++int mtk_vcu_alloc_secure_handle(struct mtk_vcu_queue *vcu_queue,
++	struct mem_obj *mem_buff_data);
++int mtk_vcu_free_secure_handle(struct mtk_vcu_queue *vcu_queue,
++	struct mem_obj *mem_buff_data);
++
+ /**
+  * mtk_vcu_free_buffer - decreas reference count for mem_priv
+  *
+diff --git a/drivers/media/platform/mtk-vcu/mtk_vcu.c b/drivers/media/platform/mtk-vcu/mtk_vcu.c
+index a242e0840..e7fa84c31 100644
+--- a/drivers/media/platform/mtk-vcu/mtk_vcu.c
++++ b/drivers/media/platform/mtk-vcu/mtk_vcu.c
+@@ -1912,6 +1912,29 @@ static long mtk_vcu_set_mmap_type(struct mtk_vcu_queue *vcu_queue,
+ 	return 0;
+ }
+ 
++static long mtk_vcu_secure_handle_ioctl(struct mtk_vcu_queue *vcu_queue,
++	unsigned int cmd, unsigned long arg)
++{
++	struct mem_obj memory;
++	int ret;
++
++	if (copy_from_user(&memory, (void __user *)arg, sizeof(memory)))
++		return -EFAULT;
++	if (cmd == VCU_SECURE_HANDLE_ALLOCATION)
++		ret = mtk_vcu_alloc_secure_handle(vcu_queue, &memory);
++	else
++		ret = mtk_vcu_free_secure_handle(vcu_queue, &memory);
++	if (ret)
++		return ret;
++	if (copy_to_user((void __user *)arg, &memory, sizeof(memory))) {
++		if (cmd == VCU_SECURE_HANDLE_ALLOCATION &&
++		    mtk_vcu_free_secure_handle(vcu_queue, &memory))
++			pr_err("[VCU] secure buffer rollback failed\n");
++		return -EFAULT;
++	}
++	return 0;
++}
++
+ static long mtk_vcu_unlocked_ioctl(struct file *file, unsigned int cmd,
+ 				   unsigned long arg)
+ {
+@@ -1964,6 +1987,10 @@ static long mtk_vcu_unlocked_ioctl(struct file *file, unsigned int cmd,
+ 	case VCU_SET_MMAP_TYPE:
+ 		ret = mtk_vcu_set_mmap_type(vcu_queue, arg);
+ 		break;
++	case VCU_SECURE_HANDLE_ALLOCATION:
++	case VCU_SECURE_HANDLE_FREE:
++		ret = mtk_vcu_secure_handle_ioctl(vcu_queue, cmd, arg);
++		break;
+ 	case VCU_MVA_ALLOCATION:
+ 	case VCU_PA_ALLOCATION:
+ 		user_data_addr = (unsigned char *)arg;
+@@ -2165,6 +2192,8 @@ static long mtk_vcu_unlocked_compat_ioctl(struct file *file, unsigned int cmd,
+ 	case VCU_GET_LOG_OBJECT_V419:
+ 	case VCU_SET_LOG_OBJECT_V419:
+ 	case COMPAT_VCU_SET_MMAP_TYPE:
++	case COMPAT_VCU_SECURE_HANDLE_ALLOCATION:
++	case COMPAT_VCU_SECURE_HANDLE_FREE:
+ 	case VCU_GCE_SET_CMD_FLUSH:
+ 	case VCU_GCE_WAIT_CALLBACK:
+ 		share_data32 = compat_ptr((uint32_t)arg);
+-- 
+2.34.1
+

@@ -1,0 +1,3 @@
+upstream: LineageOS/android_hardware_xiaomi
+base: 942fd15e260a1fe75121038fe45c2f5bd0646be4
+result-tree: e0d78e60d4606726dbd11423530bc98710fbec14

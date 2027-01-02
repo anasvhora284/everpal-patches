@@ -1,0 +1,757 @@
+From a5e7ae7327476bd82b31769c3ad5e686f8eae405 Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Sat, 2 Jan 2027 20:30:31 +0000
+Subject: [PATCH] aidl: fingerprint: Handle missing devices and closed sessions
+
+- Do not use a device that failed to open. createSession() reports a dead
+  object then, which the framework handles. Any other error would crash
+  system_server in a loop on a phone with a broken sensor.
+- Protect the session, the cancel signal and the lockout timer against
+  use from two threads and after close().
+- removeEnrollments() on a closed session returns without an error.
+---
+ aidl/fingerprint/CancellationSignal.cpp |   8 +-
+ aidl/fingerprint/CancellationSignal.h   |   4 +-
+ aidl/fingerprint/Fingerprint.cpp        |  60 ++++++-
+ aidl/fingerprint/Fingerprint.h          |  12 +-
+ aidl/fingerprint/LockoutTracker.cpp     |   8 +-
+ aidl/fingerprint/LockoutTracker.h       |  13 +-
+ aidl/fingerprint/Session.cpp            | 217 +++++++++++++++++++-----
+ aidl/fingerprint/Session.h              |  32 +++-
+ 8 files changed, 278 insertions(+), 76 deletions(-)
+
+diff --git a/aidl/fingerprint/CancellationSignal.cpp b/aidl/fingerprint/CancellationSignal.cpp
+index 50f1952..5e8fb38 100644
+--- a/aidl/fingerprint/CancellationSignal.cpp
++++ b/aidl/fingerprint/CancellationSignal.cpp
+@@ -8,10 +8,14 @@
+ 
+ namespace aidl::android::hardware::biometrics::fingerprint {
+ 
+-CancellationSignal::CancellationSignal(Session* session) : mSession(session) {}
++CancellationSignal::CancellationSignal(std::weak_ptr<Session> session)
++    : mSession(std::move(session)) {}
+ 
+ ndk::ScopedAStatus CancellationSignal::cancel() {
+-    return mSession->cancel();
++    if (auto session = mSession.lock(); session && !session->isClosed()) {
++        return session->cancel();
++    }
++    return ndk::ScopedAStatus::ok();
+ }
+ 
+ }  // namespace aidl::android::hardware::biometrics::fingerprint
+diff --git a/aidl/fingerprint/CancellationSignal.h b/aidl/fingerprint/CancellationSignal.h
+index d1d9998..d807e3d 100644
+--- a/aidl/fingerprint/CancellationSignal.h
++++ b/aidl/fingerprint/CancellationSignal.h
+@@ -15,11 +15,11 @@ namespace aidl::android::hardware::biometrics::fingerprint {
+ class CancellationSignal
+     : public ::aidl::android::hardware::biometrics::common::BnCancellationSignal {
+   public:
+-    CancellationSignal(Session* session);
++    CancellationSignal(std::weak_ptr<Session> session);
+     ndk::ScopedAStatus cancel() override;
+ 
+   private:
+-    Session* mSession;
++    std::weak_ptr<Session> mSession;
+ };
+ 
+ }  // namespace aidl::android::hardware::biometrics::fingerprint
+diff --git a/aidl/fingerprint/Fingerprint.cpp b/aidl/fingerprint/Fingerprint.cpp
+index cf98a29..e9ec565 100644
+--- a/aidl/fingerprint/Fingerprint.cpp
++++ b/aidl/fingerprint/Fingerprint.cpp
+@@ -14,6 +14,7 @@
+ #include <android-base/logging.h>
+ #include <android-base/properties.h>
+ #include <android-base/strings.h>
++#include <format>
+ 
+ using ::android::base::SetProperty;
+ 
+@@ -146,7 +147,7 @@ fingerprint_device_t* Fingerprint::openFingerprintHal(const char* class_name,
+     }
+ 
+     auto module = reinterpret_cast<const fingerprint_module_t*>(hw_mdl);
+-    if (!module->common.methods->open) {
++    if (!module->common.methods || !module->common.methods->open) {
+         ALOGE("No valid open method");
+         return nullptr;
+     }
+@@ -158,8 +159,16 @@ fingerprint_device_t* Fingerprint::openFingerprintHal(const char* class_name,
+     }
+ 
+     auto fp_device = reinterpret_cast<fingerprint_device_t*>(device);
+-    if (fp_device->set_notify(fp_device, Fingerprint::notify) != 0) {
++    if (!fp_device) {
++        ALOGE("No valid fingerprint device");
++        return nullptr;
++    }
++    if (!fp_device->set_notify ||
++        fp_device->set_notify(fp_device, Fingerprint::notify) != 0) {
+         ALOGE("Can't register fingerprint module callback");
++        if (fp_device->common.close) {
++            fp_device->common.close(device);
++        }
+         return nullptr;
+     }
+ 
+@@ -202,11 +211,19 @@ std::vector<SensorLocation> Fingerprint::getSensorLocations() {
+ 
+ void Fingerprint::notify(const fingerprint_msg_t* msg) {
+     Fingerprint* thisPtr = sInstance;
+-    if (thisPtr == nullptr || thisPtr->mSession == nullptr || thisPtr->mSession->isClosed()) {
++    if (thisPtr == nullptr || msg == nullptr) {
++        return;
++    }
++    std::shared_ptr<Session> session;
++    {
++        std::lock_guard<std::mutex> guard(thisPtr->mSessionMutex);
++        session = thisPtr->mSession;
++    }
++    if (session == nullptr || session->isClosed()) {
+         ALOGE("Receiving callbacks before a session is opened.");
+         return;
+     }
+-    thisPtr->mSession->notify(msg);
++    session->notify(msg);
+ }
+ 
+ ndk::ScopedAStatus Fingerprint::getSensorProps(std::vector<SensorProps>* out) {
+@@ -242,12 +259,39 @@ ndk::ScopedAStatus Fingerprint::getSensorProps(std::vector<SensorProps>* out) {
+ ndk::ScopedAStatus Fingerprint::createSession(int32_t /*sensorId*/, int32_t userId,
+                                               const std::shared_ptr<ISessionCallback>& cb,
+                                               std::shared_ptr<ISession>* out) {
+-    CHECK(mSession == nullptr || mSession->isClosed()) << "Open session already exists!";
++    {
++        std::lock_guard<std::mutex> guard(mSessionMutex);
++        CHECK(mSession == nullptr || mSession->isClosed()) << "Open session already exists!";
++    }
++    // The framework only catches RemoteException here. Any other error ends in a crash of
++    // system_server, so answer like a service that is gone when there is no working sensor.
++    if (mDevice == nullptr || mDevice->set_active_group == nullptr) {
++        ALOGE("No fingerprint device, can't create a session");
++        return ndk::ScopedAStatus::fromStatus(STATUS_DEAD_OBJECT);
++    }
++    if (cb == nullptr) {
++        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
++    }
++    auto path = std::format("/data/vendor_de/{}/fpdata/", userId);
++    int error = mDevice->set_active_group(mDevice, userId, path.c_str());
++    if (error != 0) {
++        // Some vendor HALs report an error here and work all the same
++        ALOGE("Can't activate fingerprint user %d: %d", userId, error);
++    }
+ 
+-    mSession = SharedRefBase::make<Session>(mDevice, mUdfpsHandler, userId, cb, mLockoutTracker);
+-    *out = mSession;
++    auto& lockoutTracker = mLockoutTrackers[userId];
++    if (lockoutTracker == nullptr) {
++        lockoutTracker = std::make_shared<LockoutTracker>();
++    }
++    auto session =
++            SharedRefBase::make<Session>(mDevice, mUdfpsHandler, userId, cb, lockoutTracker);
++    {
++        std::lock_guard<std::mutex> guard(mSessionMutex);
++        mSession = session;
++    }
++    *out = session;
+ 
+-    mSession->linkToDeath(cb->asBinder().get());
++    session->linkToDeath(cb->asBinder().get());
+ 
+     return ndk::ScopedAStatus::ok();
+ }
+diff --git a/aidl/fingerprint/Fingerprint.h b/aidl/fingerprint/Fingerprint.h
+index 6117fb6..c64f8c6 100644
+--- a/aidl/fingerprint/Fingerprint.h
++++ b/aidl/fingerprint/Fingerprint.h
+@@ -9,6 +9,9 @@
+ 
+ #include <aidl/android/hardware/biometrics/fingerprint/BnFingerprint.h>
+ 
++#include <map>
++#include <mutex>
++
+ #include "FingerprintConfig.h"
+ #include "LockoutTracker.h"
+ #include "Session.h"
+@@ -37,13 +40,14 @@ class Fingerprint : public BnFingerprint {
+     static void notify(const fingerprint_msg_t* msg);
+ 
+     std::shared_ptr<FingerprintConfig> mConfig;
++    std::mutex mSessionMutex;
+     std::shared_ptr<Session> mSession;
+-    LockoutTracker mLockoutTracker;
++    std::map<int32_t, std::shared_ptr<LockoutTracker>> mLockoutTrackers;
+     FingerprintSensorType mSensorType;
+ 
+-    fingerprint_device_t* mDevice;
+-    UdfpsHandlerFactory* mUdfpsHandlerFactory;
+-    UdfpsHandler* mUdfpsHandler;
++    fingerprint_device_t* mDevice = nullptr;
++    UdfpsHandlerFactory* mUdfpsHandlerFactory = nullptr;
++    UdfpsHandler* mUdfpsHandler = nullptr;
+ };
+ 
+ }  // namespace aidl::android::hardware::biometrics::fingerprint
+diff --git a/aidl/fingerprint/LockoutTracker.cpp b/aidl/fingerprint/LockoutTracker.cpp
+index 3589f09..5734223 100644
+--- a/aidl/fingerprint/LockoutTracker.cpp
++++ b/aidl/fingerprint/LockoutTracker.cpp
+@@ -6,15 +6,12 @@
+  */
+ 
+ #include "LockoutTracker.h"
+-#include <fingerprint.sysprop.h>
+-#include "Fingerprint.h"
+ #include "util/Util.h"
+ 
+-using namespace ::android::fingerprint::xiaomi;
+-
+ namespace aidl::android::hardware::biometrics::fingerprint {
+ 
+ void LockoutTracker::reset(bool clearAttemptCounter) {
++    std::lock_guard<std::mutex> guard(mMutex);
+     if (clearAttemptCounter) {
+         mFailedCount = 0;
+     }
+@@ -23,6 +20,7 @@ void LockoutTracker::reset(bool clearAttemptCounter) {
+ }
+ 
+ void LockoutTracker::addFailedAttempt() {
++    std::lock_guard<std::mutex> guard(mMutex);
+     mFailedCount++;
+     if (mFailedCount >= LOCKOUT_PERMANENT_THRESHOLD) {
+         mCurrentMode = LockoutMode::kPermanent;
+@@ -35,6 +33,7 @@ void LockoutTracker::addFailedAttempt() {
+ }
+ 
+ LockoutTracker::LockoutMode LockoutTracker::getMode() {
++    std::lock_guard<std::mutex> guard(mMutex);
+     if (mCurrentMode == LockoutMode::kTimed) {
+         if (Util::hasElapsed(mLockoutTimedStart, LOCKOUT_TIMED_DURATION)) {
+             mCurrentMode = LockoutMode::kNone;
+@@ -46,6 +45,7 @@ LockoutTracker::LockoutMode LockoutTracker::getMode() {
+ }
+ 
+ int64_t LockoutTracker::getLockoutTimeLeft() {
++    std::lock_guard<std::mutex> guard(mMutex);
+     int64_t res = 0;
+ 
+     if (mLockoutTimedStart > 0) {
+diff --git a/aidl/fingerprint/LockoutTracker.h b/aidl/fingerprint/LockoutTracker.h
+index 06e6c01..4e2385c 100644
+--- a/aidl/fingerprint/LockoutTracker.h
++++ b/aidl/fingerprint/LockoutTracker.h
+@@ -7,8 +7,9 @@
+ 
+ #pragma once
+ 
+-#include <android/binder_to_string.h>
+ #include <stdint.h>
++#include <mutex>
++#include <sstream>
+ #include <string>
+ 
+ #define LOCKOUT_TIMED_THRESHOLD 5
+@@ -19,7 +20,7 @@ namespace aidl::android::hardware::biometrics::fingerprint {
+ 
+ class LockoutTracker {
+   public:
+-    LockoutTracker() : mFailedCount(0) {}
++    LockoutTracker() = default;
+     ~LockoutTracker() {}
+ 
+     enum class LockoutMode : int8_t { kNone = 0, kTimed, kPermanent };
+@@ -29,6 +30,7 @@ class LockoutTracker {
+     void addFailedAttempt();
+     int64_t getLockoutTimeLeft();
+     inline std::string toString() const {
++        std::lock_guard<std::mutex> guard(mMutex);
+         std::ostringstream os;
+         os << "----- LockoutTracker:: -----" << std::endl;
+         os << "LockoutTracker::mFailedCount:" << mFailedCount;
+@@ -38,9 +40,10 @@ class LockoutTracker {
+     }
+ 
+   private:
+-    int32_t mFailedCount;
+-    int64_t mLockoutTimedStart;
+-    LockoutMode mCurrentMode;
++    mutable std::mutex mMutex;
++    int32_t mFailedCount = 0;
++    int64_t mLockoutTimedStart = 0;
++    LockoutMode mCurrentMode = LockoutMode::kNone;
+ };
+ 
+ }  // namespace aidl::android::hardware::biometrics::fingerprint
+diff --git a/aidl/fingerprint/Session.cpp b/aidl/fingerprint/Session.cpp
+index b935731..d501f18 100644
+--- a/aidl/fingerprint/Session.cpp
++++ b/aidl/fingerprint/Session.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <thread>
++#include <algorithm>
+ 
+ #include "Legacy2Aidl.h"
+ #include "Session.h"
+@@ -15,23 +16,24 @@ namespace aidl::android::hardware::biometrics::fingerprint {
+ 
+ void onClientDeath(void* cookie) {
+     ALOGI("FingerprintService has died");
+-    Session* session = static_cast<Session*>(cookie);
++    auto session = static_cast<std::weak_ptr<Session>*>(cookie)->lock();
+     if (session && !session->isClosed()) {
+         session->close();
+     }
+ }
+ 
+ Session::Session(fingerprint_device_t* device, UdfpsHandler* udfpsHandler, int userId,
+-                 std::shared_ptr<ISessionCallback> cb, LockoutTracker lockoutTracker)
++                 std::shared_ptr<ISessionCallback> cb,
++                 std::shared_ptr<LockoutTracker> lockoutTracker)
+     : mDevice(device),
+-      mLockoutTracker(lockoutTracker),
++      mLockoutTracker(std::move(lockoutTracker)),
+       mUserId(userId),
+       mCb(cb),
+       mUdfpsHandler(udfpsHandler) {
+-    mDeathRecipient = AIBinder_DeathRecipient_new(onClientDeath);
+-
+-    auto path = std::format("/data/vendor_de/{}/fpdata/", userId);
+-    mDevice->set_active_group(mDevice, mUserId, path.c_str());
++    mDeathRecipient.set(AIBinder_DeathRecipient_new(onClientDeath));
++    AIBinder_DeathRecipient_setOnUnlinked(mDeathRecipient.get(), [](void* cookie) {
++        delete static_cast<std::weak_ptr<Session>*>(cookie);
++    });
+ }
+ 
+ ndk::ScopedAStatus Session::generateChallenge() {
+@@ -73,13 +75,16 @@ ndk::ScopedAStatus Session::enroll(const HardwareAuthToken& hat,
+         mCb->onError(Error::UNABLE_TO_PROCESS, error);
+     }
+ 
+-    *out = SharedRefBase::make<CancellationSignal>(this);
++    *out = SharedRefBase::make<CancellationSignal>(ref<Session>());
+     return ndk::ScopedAStatus::ok();
+ }
+ 
+ ndk::ScopedAStatus Session::authenticate(int64_t operationId,
+                                          std::shared_ptr<ICancellationSignal>* out) {
+-    checkSensorLockout();
++    *out = SharedRefBase::make<CancellationSignal>(ref<Session>());
++    if (checkSensorLockout()) {
++        return ndk::ScopedAStatus::ok();
++    }
+ #ifndef IMPL_V2
+     int error = mDevice->authenticate(mDevice, operationId, mUserId);
+ #else
+@@ -90,7 +95,6 @@ ndk::ScopedAStatus Session::authenticate(int64_t operationId,
+         mCb->onError(Error::UNABLE_TO_PROCESS, error);
+     }
+ 
+-    *out = SharedRefBase::make<CancellationSignal>(this);
+     return ndk::ScopedAStatus::ok();
+ }
+ 
+@@ -98,14 +102,19 @@ ndk::ScopedAStatus Session::detectInteraction(std::shared_ptr<ICancellationSigna
+     ALOGD("Detect interaction is not supported");
+     mCb->onError(Error::UNABLE_TO_PROCESS, 0 /* vendorCode */);
+ 
+-    *out = SharedRefBase::make<CancellationSignal>(this);
++    *out = SharedRefBase::make<CancellationSignal>(ref<Session>());
+     return ndk::ScopedAStatus::ok();
+ }
+ 
+ ndk::ScopedAStatus Session::enumerateEnrollments() {
++    {
++        std::lock_guard<std::mutex> guard(mStateMutex);
++        mEnumeratedEnrollments.clear();
++    }
+     int error = mDevice->enumerate(mDevice);
+     if (error) {
+         ALOGE("enumerate failed: %d", error);
++        mCb->onError(Error::UNABLE_TO_PROCESS, error);
+     }
+ 
+     return ndk::ScopedAStatus::ok();
+@@ -113,24 +122,70 @@ ndk::ScopedAStatus Session::enumerateEnrollments() {
+ 
+ ndk::ScopedAStatus Session::removeEnrollments(const std::vector<int32_t>& enrollmentIds) {
+     ALOGI("removeEnrollments, size: %zu", enrollmentIds.size());
++    std::lock_guard<std::mutex> operationGuard(mRemovalMutex);
++    if (mClosed) {
++        ALOGE("removeEnrollments on a closed session");
++        return ndk::ScopedAStatus::ok();
++    }
++    if (std::any_of(enrollmentIds.begin(), enrollmentIds.end(),
++                    [](int32_t enrollmentId) { return enrollmentId <= 0; })) {
++        mCb->onError(Error::UNABLE_TO_REMOVE, 0);
++        return ndk::ScopedAStatus::ok();
++    }
++    if (enrollmentIds.empty()) {
++        mCb->onEnrollmentsRemoved({});
++        return ndk::ScopedAStatus::ok();
++    }
+ 
+ #ifndef IMPL_V2
+-    for (int32_t fid : enrollmentIds) {
+-        int error = mDevice->remove(mDevice, mUserId, fid);
+-        if (error) {
+-            ALOGE("remove failed: %d", error);
++    for (int32_t enrollmentId : enrollmentIds) {
++        if (!removeOne(enrollmentId)) {
++            if (!mClosed) {
++                mCb->onError(Error::UNABLE_TO_REMOVE, 0);
++            }
++            return ndk::ScopedAStatus::ok();
+         }
+     }
++    if (!mClosed) {
++        mCb->onEnrollmentsRemoved(enrollmentIds);
++    }
+ #else
+     std::vector<uint32_t> fids(enrollmentIds.begin(), enrollmentIds.end());
+     int error = mDevice->remove(mDevice, fids.data(), static_cast<uint32_t>(fids.size()));
+     if (error) {
+         ALOGE("Failed to remove enrollments: %d", error);
++        mCb->onError(Error::UNABLE_TO_REMOVE, error);
+     }
+ #endif
+     return ndk::ScopedAStatus::ok();
+ }
+ 
++#ifndef IMPL_V2
++bool Session::removeOne(int32_t enrollmentId) {
++    {
++        std::lock_guard<std::mutex> guard(mStateMutex);
++        if (mClosed) {
++            return false;
++        }
++        mRemovalEnrollmentId = enrollmentId;
++        mRemovalState = RemovalState::kWaiting;
++    }
++    int error = mDevice->remove(mDevice, mUserId, enrollmentId);
++    std::unique_lock<std::mutex> guard(mStateMutex);
++    if (error == 0) {
++        mRemovalCondition.wait_for(guard, std::chrono::seconds(5), [this] {
++            return mClosed || mRemovalState != RemovalState::kWaiting;
++        });
++    }
++    bool removed = error == 0 && !mClosed && mRemovalState == RemovalState::kRemoved;
++    if (!removed) {
++        ALOGE("Failed to remove fingerprint %d: %d", enrollmentId, error);
++    }
++    mRemovalState = RemovalState::kIdle;
++    return removed;
++}
++#endif
++
+ ndk::ScopedAStatus Session::getAuthenticatorId() {
+     uint64_t auth_id = mDevice->get_authenticator_id(mDevice);
+     ALOGI("getAuthenticatorId: %ld", auth_id);
+@@ -163,8 +218,6 @@ ndk::ScopedAStatus Session::resetLockout(const HardwareAuthToken& hat) {
+ #endif
+ 
+     clearLockout(true);
+-    if (mIsLockoutTimerStarted) mIsLockoutTimerAborted = true;
+-
+     return ndk::ScopedAStatus::ok();
+ }
+ 
+@@ -244,14 +297,27 @@ ndk::ScopedAStatus Session::cancel() {
+ }
+ 
+ ndk::ScopedAStatus Session::close() {
+-    mClosed = true;
++    if (mClosed.exchange(true)) {
++        return ndk::ScopedAStatus::ok();
++    }
++    {
++        std::lock_guard<std::mutex> guard(mStateMutex);
++        if (mLockoutTimer) {
++            *mLockoutTimer = true;
++            mLockoutTimer.reset();
++        }
++    }
++#ifndef IMPL_V2
++    mRemovalCondition.notify_all();
++#endif
+     mCb->onSessionClosed();
+-    AIBinder_DeathRecipient_delete(mDeathRecipient);
++    mDeathRecipient.set(nullptr);
+     return ndk::ScopedAStatus::ok();
+ }
+ 
+ binder_status_t Session::linkToDeath(AIBinder* binder) {
+-    return AIBinder_linkToDeath(binder, mDeathRecipient, this);
++    return AIBinder_linkToDeath(binder, mDeathRecipient.get(),
++                               new std::weak_ptr<Session>(ref<Session>()));
+ }
+ 
+ bool Session::isClosed() {
+@@ -321,49 +387,98 @@ AcquiredInfo Session::VendorAcquiredFilter(int32_t info, int32_t* vendorCode) {
+ }
+ 
+ bool Session::checkSensorLockout() {
+-    LockoutTracker::LockoutMode lockoutMode = mLockoutTracker.getMode();
++    LockoutTracker::LockoutMode lockoutMode = mLockoutTracker->getMode();
+     if (lockoutMode == LockoutTracker::LockoutMode::kPermanent) {
+         ALOGE("Fail: lockout permanent");
+         mCb->onLockoutPermanent();
+-        mIsLockoutTimerAborted = true;
+         return true;
+     }
+     if (lockoutMode == LockoutTracker::LockoutMode::kTimed) {
+-        int64_t timeLeft = mLockoutTracker.getLockoutTimeLeft();
++        int64_t timeLeft = mLockoutTracker->getLockoutTimeLeft();
+         ALOGE("Fail: lockout timed: %ld", timeLeft);
+         mCb->onLockoutTimed(timeLeft);
+-        if (!mIsLockoutTimerStarted) startLockoutTimer(timeLeft);
++        startLockoutTimer(timeLeft);
+         return true;
+     }
+     return false;
+ }
+ 
++void Session::resetLockoutState(bool clearAttemptCounter) {
++    {
++        std::lock_guard<std::mutex> guard(mStateMutex);
++        if (mLockoutTimer) {
++            *mLockoutTimer = true;
++            mLockoutTimer.reset();
++        }
++        mLockoutTracker->reset(clearAttemptCounter);
++    }
++}
++
+ void Session::clearLockout(bool clearAttemptCounter) {
+-    mLockoutTracker.reset(clearAttemptCounter);
++    resetLockoutState(clearAttemptCounter);
+     mCb->onLockoutCleared();
+ }
+ 
+ void Session::startLockoutTimer(int64_t timeout) {
+-    std::function<void()> action = std::bind(&Session::lockoutTimerExpired, this);
+-    std::thread([timeout, action]() {
++    std::lock_guard<std::mutex> guard(mStateMutex);
++    if (mLockoutTimer || mClosed) {
++        return;
++    }
++    auto timer = std::make_shared<std::atomic<bool>>(false);
++    mLockoutTimer = timer;
++    std::weak_ptr<Session> session = ref<Session>();
++    std::thread([timeout, session, timer]() {
+         std::this_thread::sleep_for(std::chrono::milliseconds(timeout));
+-        action();
++        if (!*timer) {
++            if (auto activeSession = session.lock()) {
++                activeSession->lockoutTimerExpired(timer);
++            }
++        }
+     }).detach();
+-
+-    mIsLockoutTimerStarted = true;
+ }
+ 
+-void Session::lockoutTimerExpired() {
+-    if (!mIsLockoutTimerAborted) clearLockout(false);
+-
+-    mIsLockoutTimerStarted = false;
+-    mIsLockoutTimerAborted = false;
++void Session::lockoutTimerExpired(const std::shared_ptr<std::atomic<bool>>& timer) {
++    int64_t remaining = 0;
++    {
++        std::lock_guard<std::mutex> guard(mStateMutex);
++        if (mClosed || *timer || mLockoutTimer != timer) {
++            return;
++        }
++        mLockoutTimer.reset();
++        auto lockoutMode = mLockoutTracker->getMode();
++        if (lockoutMode == LockoutTracker::LockoutMode::kPermanent) {
++            return;
++        }
++        if (lockoutMode == LockoutTracker::LockoutMode::kTimed) {
++            remaining = mLockoutTracker->getLockoutTimeLeft() + 1;
++        }
++    }
++    if (remaining > 0) {
++        startLockoutTimer(remaining);
++        return;
++    }
++    mCb->onLockoutCleared();
+ }
+ 
+ void Session::notify(const fingerprint_msg_t* msg) {
++    if (mClosed) {
++        return;
++    }
+     // const uint64_t devId = reinterpret_cast<uint64_t>(mDevice);
+     switch (msg->type) {
+         case FINGERPRINT_ERROR: {
++#ifndef IMPL_V2
++            {
++                std::lock_guard<std::mutex> guard(mStateMutex);
++                if (mRemovalState == RemovalState::kWaiting) {
++                    if (msg->data.error != FINGERPRINT_ERROR_CANCELED) {
++                        mRemovalState = RemovalState::kFailed;
++                        mRemovalCondition.notify_all();
++                    }
++                    return;
++                }
++            }
++#endif
+             int32_t vendorCode = 0;
+             Error result = VendorErrorFilter(msg->data.error, &vendorCode);
+             ALOGD("onError(%hhd, %d)", result, vendorCode);
+@@ -400,9 +515,15 @@ void Session::notify(const fingerprint_msg_t* msg) {
+ #ifndef IMPL_V2
+             ALOGD("onRemove(fid=%d, gid=%d, rem=%d)", msg->data.removed.finger.fid,
+                   msg->data.removed.finger.gid, msg->data.removed.remaining_templates);
+-            std::vector<int> enrollments;
+-            enrollments.push_back(msg->data.removed.finger.fid);
+-            mCb->onEnrollmentsRemoved(enrollments);
++            {
++                std::lock_guard<std::mutex> guard(mStateMutex);
++                if (mRemovalState == RemovalState::kWaiting &&
++                    msg->data.removed.finger.fid ==
++                            static_cast<uint32_t>(mRemovalEnrollmentId)) {
++                    mRemovalState = RemovalState::kRemoved;
++                    mRemovalCondition.notify_all();
++                }
++            }
+ #else
+             std::vector<int32_t> enrollments;
+             enrollments.reserve(NUM_FINGERS);
+@@ -416,6 +537,9 @@ void Session::notify(const fingerprint_msg_t* msg) {
+ #endif
+         } break;
+         case FINGERPRINT_AUTHENTICATED: {
++            if (mLockoutTracker->getMode() != LockoutTracker::LockoutMode::kNone) {
++                return;
++            }
+ #ifndef IMPL_V2
+             ALOGD("onAuthenticated(fid=%d, gid=%d)", msg->data.authenticated.finger.fid,
+                   msg->data.authenticated.finger.gid);
+@@ -431,13 +555,13 @@ void Session::notify(const fingerprint_msg_t* msg) {
+                     mUdfpsHandler->onAuthenticationSucceeded();
+                 }
+                 mCb->onAuthenticationSucceeded(msg->data.authenticated.finger.fid, authToken);
+-                mLockoutTracker.reset(true);
++                resetLockoutState(true);
+             } else {
+                 if (mUdfpsHandler) {
+                     mUdfpsHandler->onAuthenticationFailed();
+                 }
+                 mCb->onAuthenticationFailed();
+-                mLockoutTracker.addFailedAttempt();
++                mLockoutTracker->addFailedAttempt();
+                 checkSensorLockout();
+             }
+         } break;
+@@ -445,11 +569,18 @@ void Session::notify(const fingerprint_msg_t* msg) {
+ #ifndef IMPL_V2
+             ALOGD("onEnumerate(fid=%d, gid=%d, rem=%d)", msg->data.enumerated.finger.fid,
+                   msg->data.enumerated.finger.gid, msg->data.enumerated.remaining_templates);
+-            static std::vector<int> enrollments;
+-            enrollments.push_back(msg->data.enumerated.finger.fid);
++            std::vector<int32_t> enrollments;
++            {
++                std::lock_guard<std::mutex> guard(mStateMutex);
++                if (msg->data.enumerated.finger.fid != 0) {
++                    mEnumeratedEnrollments.push_back(msg->data.enumerated.finger.fid);
++                }
++                if (msg->data.enumerated.remaining_templates == 0) {
++                    enrollments.swap(mEnumeratedEnrollments);
++                }
++            }
+             if (msg->data.enumerated.remaining_templates == 0) {
+                 mCb->onEnrollmentsEnumerated(enrollments);
+-                enrollments.clear();
+             }
+ #else
+             std::vector<int32_t> enrollments;
+diff --git a/aidl/fingerprint/Session.h b/aidl/fingerprint/Session.h
+index 025abe6..e2b3a5a 100644
+--- a/aidl/fingerprint/Session.h
++++ b/aidl/fingerprint/Session.h
+@@ -12,6 +12,10 @@
+ #include <android/log.h>
+ #include <hardware/hardware.h>
+ #include <log/log.h>
++#include <atomic>
++#include <condition_variable>
++#include <mutex>
++#include <vector>
+ #ifndef IMPL_V2
+ #include "fingerprint.h"
+ #else
+@@ -33,7 +37,7 @@ void onClientDeath(void* cookie);
+ class Session : public BnSession {
+   public:
+     Session(fingerprint_device_t* device, UdfpsHandler* udfpsHandler, int userId,
+-            std::shared_ptr<ISessionCallback> cb, LockoutTracker lockoutTracker);
++            std::shared_ptr<ISessionCallback> cb, std::shared_ptr<LockoutTracker> lockoutTracker);
+     ndk::ScopedAStatus generateChallenge() override;
+     ndk::ScopedAStatus revokeChallenge(int64_t challenge) override;
+     ndk::ScopedAStatus enroll(const HardwareAuthToken& hat,
+@@ -71,24 +75,36 @@ class Session : public BnSession {
+ 
+   private:
+     fingerprint_device_t* mDevice;
+-    LockoutTracker mLockoutTracker;
+-    bool mClosed = false;
++    std::shared_ptr<LockoutTracker> mLockoutTracker;
++    std::atomic<bool> mClosed = false;
++    std::mutex mStateMutex;
++    std::vector<int32_t> mEnumeratedEnrollments;
++#ifndef IMPL_V2
++    enum class RemovalState { kIdle, kWaiting, kRemoved, kFailed };
++    RemovalState mRemovalState = RemovalState::kIdle;
++    int32_t mRemovalEnrollmentId = 0;
++    std::condition_variable mRemovalCondition;
++#endif
++    std::mutex mRemovalMutex;
+ 
+     // static ndk::ScopedAStatus ErrorFilter(int32_t error);
+     static Error VendorErrorFilter(int32_t error, int32_t* vendorCode);
+     static AcquiredInfo VendorAcquiredFilter(int32_t info, int32_t* vendorCode);
+ 
+     bool checkSensorLockout();
++    void resetLockoutState(bool clearAttemptCounter);
+     void clearLockout(bool clearAttemptCounter);
+     void startLockoutTimer(int64_t timeout);
+-    void lockoutTimerExpired();
++    void lockoutTimerExpired(const std::shared_ptr<std::atomic<bool>>& timer);
++#ifndef IMPL_V2
++    bool removeOne(int32_t enrollmentId);
++#endif
+ 
+     // lockout timer
+-    bool mIsLockoutTimerStarted = false;
+-    bool mIsLockoutTimerAborted = false;
++    std::shared_ptr<std::atomic<bool>> mLockoutTimer;
+ 
+     // The user ID for which this session was created.
+-    int32_t mUserId;
++    [[maybe_unused]] int32_t mUserId;
+ 
+     // Callback for talking to the framework. This callback must only be called from non-binder
+     // threads to prevent nested binder calls and consequently a binder thread exhaustion.
+@@ -96,7 +112,7 @@ class Session : public BnSession {
+     std::shared_ptr<ISessionCallback> mCb;
+ 
+     // Binder death handler.
+-    AIBinder_DeathRecipient* mDeathRecipient;
++    ndk::ScopedAIBinder_DeathRecipient mDeathRecipient;
+ 
+     UdfpsHandler* mUdfpsHandler;
+ };
+-- 
+2.34.1
+

@@ -69,6 +69,9 @@ LineageOS 23.2 set, for the 64-bit only device tree.
 |  | display: Fade the backlight within 0.5 s when entering doze |
 | `frameworks/native` | RenderEngine: Convert video buffers only when the GPU draws them |
 | `hardware/interfaces` | cas: 1.2: Build the service as 64-bit |
+| `hardware/xiaomi` | aidl: fingerprint: Handle missing devices and closed sessions |
+| `kernel/xiaomi/mt6833` | media: mtk-vcu: Fix buffer and error handling |
+|  | media: mtk-vcu: Support owned secure handles |
 | `packages/apps/Launcher3` | Launcher3: Fit widget clocks that are wider than their space |
 | `packages/apps/Settings` | Settings: Let the double press power gesture be off by default |
 | `system/core` | fastbootd: Add an option to ignore the lock state |
@@ -80,6 +83,8 @@ LineageOS 23.2 set, for the 64-bit only device tree.
 | `vendor/lineage` | release: Turn on the memory management daemon |
 
 Also apply the `hardware/mediatek` and `hardware/dolby` patches of `lunaris-16.2`.
+
+Goes with device `everpal/lineage-23.2`, vendor `dev/vpud64` and kernel `anas/4.14-lunaris-v18`. Not tested on a phone yet.
 
 ## lineage-23.0
 

@@ -1,0 +1,77 @@
+From 4f50a3a345d57a4792eedd8769f80adb014bfa0b Mon Sep 17 00:00:00 2001
+From: anasvhora284 <vhoraayaz8@gmail.com>
+Date: Sat, 2 Jan 2027 20:30:30 +0000
+Subject: [PATCH 1/2] media: mtk-vcu: Fix buffer and error handling
+
+- Keep the requested offset and length when a part of a buffer is synced,
+  instead of always syncing from the start.
+- Check the result of dma_buf_attach() and release what was taken before
+  on every error path.
+- Allocate the cmdq buffers in the order they are freed.
+- Return the error of the IPI handler from VCU_SET_OBJECT. The vpud
+  library ignores the value, so it only helps other callers.
+---
+ drivers/media/platform/mtk-vcu/mtk_vcodec_mem.c | 13 +++++++++++--
+ drivers/media/platform/mtk-vcu/mtk_vcu.c        |  5 ++---
+ 2 files changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/media/platform/mtk-vcu/mtk_vcodec_mem.c b/drivers/media/platform/mtk-vcu/mtk_vcodec_mem.c
+index f521f5c38..f873f7ec4 100644
+--- a/drivers/media/platform/mtk-vcu/mtk_vcodec_mem.c
++++ b/drivers/media/platform/mtk-vcu/mtk_vcodec_mem.c
+@@ -568,11 +568,15 @@ void *mtk_vcu_get_page(struct mtk_vcu_queue *vcu_queue,
+ 	void *mem_priv;
+ 	struct vcu_pa_pages *tmp;
+ 
+-	mem_priv =
+-		cmdq_mbox_buf_alloc(vcu_queue->cmdq_dev, &temp_pa);
+ 	tmp = kmalloc(sizeof(struct vcu_pa_pages), GFP_KERNEL);
+ 	if (!tmp)
+ 		return ERR_PTR(-ENOMEM);
++	mem_priv =
++		cmdq_mbox_buf_alloc(vcu_queue->cmdq_dev, &temp_pa);
++	if (!mem_priv) {
++		kfree(tmp);
++		return ERR_PTR(-ENOMEM);
++	}
+ 
+ 	mutex_lock(&vcu_queue->mmap_lock);
+ 	tmp->pa = temp_pa;
+@@ -729,6 +733,10 @@ void vcu_io_buffer_cache_sync(struct device *dev,
+ 	struct sg_table *sgt;
+ 
+ 	buf_att = dma_buf_attach(dbuf, dev);
++	if (IS_ERR(buf_att)) {
++		pr_info("%s dma_buf_attach fail %p.\n", __func__, buf_att);
++		return;
++	}
+ 	sgt = dma_buf_map_attachment(buf_att, op);
+ 	if (IS_ERR_OR_NULL(sgt)) {
+ 		pr_info("%s dma_buf_map_attachment fail %p.\n", __func__, sgt);
+@@ -808,6 +816,7 @@ int vcu_buffer_cache_sync(struct device *dev, struct mtk_vcu_queue *vcu_queue,
+ 			if (vcu_buffer->dbuf == NULL) {
+ 				cook = vcu_queue->mem_ops->vaddr(
+ 					vcu_buffer->mem_priv);
++				cook = (char *)cook + (dma_addr - vcu_buffer->iova);
+ 				if (op == DMA_TO_DEVICE)
+ 					dmac_map_area((void *)cook, size, op);
+ 				else
+diff --git a/drivers/media/platform/mtk-vcu/mtk_vcu.c b/drivers/media/platform/mtk-vcu/mtk_vcu.c
+index 8cf95de6e..a242e0840 100644
+--- a/drivers/media/platform/mtk-vcu/mtk_vcu.c
++++ b/drivers/media/platform/mtk-vcu/mtk_vcu.c
+@@ -1939,9 +1939,8 @@ static long mtk_vcu_unlocked_ioctl(struct file *file, unsigned int cmd,
+ 			return -EINVAL;
+ 		}
+ 		ret = vcu_ipi_handler(vcu_dev, &share_buff_data);
+-		ret = (long)copy_to_user(user_data_addr, &share_buff_data,
+-			(unsigned long)sizeof(struct share_obj));
+-		if (ret != 0L) {
++		if (copy_to_user(user_data_addr, &share_buff_data,
++			(unsigned long)sizeof(struct share_obj)) != 0UL) {
+ 			pr_info("[VCU] %s(%d) Copy data to user failed!\n",
+ 			       __func__, __LINE__);
+ 			return -EINVAL;
+-- 
+2.34.1
+
